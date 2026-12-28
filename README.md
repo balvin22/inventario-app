@@ -63,6 +63,7 @@ El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMI
 - **Grano:** una sola entrada por periodo, sin semana.
 - **Galería:** las entradas siempre requieren semana.
 - **Aseo:** las entradas requieren semana solo si el periodo tiene semanas creadas.
+- Cada registro lleva un identificador de envío (`envio_id`): si se corta la conexión y se vuelve a enviar, no se guarda dos veces.
 - Un **despacho** registra la salida de varios productos a un mismo destino: se guardan todos o ninguno.
 - El saldo de un periodo parte del saldo final de los anteriores, ordenados por fecha de inicio.
 - Las cantidades se guardan siempre en la **unidad** del producto (bolsa, libra…). Un movimiento puede combinar varios **empaques** y unidades sueltas (10 cajas × 24 + 5 cajas × 12 + 3): se guarda el total y, aparte, cómo se contó.
@@ -111,6 +112,7 @@ La API queda en `http://127.0.0.1:8000` y la documentación en `http://127.0.0.1
 | `ADMIN_PASSWORD` | Contraseña del primer administrador. Sin ella no se crea | — |
 | `CORS_ORIGINS` | Dominios del frontend, separados por comas | `http://localhost:5173,http://127.0.0.1:5173` |
 | `SESION_HORAS` | Duración de la sesión | `12` |
+| `ZONA_HORARIA` | Zona de las fechas que se imprimen en el acta | `America/Bogota` |
 | `SQL_ECHO` | Muestra las consultas SQL en consola | `false` |
 
 Para cargar datos de prueba: `pip install -r requirements-dev.txt` y luego `python seed.py`. El script puede borrar el contenido de la base, por eso solo funciona con SQLite local.
@@ -135,6 +137,8 @@ GitHub Actions las ejecuta en ambos motores en cada pull request.
 ## 🚢 Despliegue
 
 En Render, define `DATABASE_URL`, `ADMIN_PASSWORD` y `CORS_ORIGINS` antes del primer arranque. Al iniciar, la aplicación crea las tablas que falten y actualiza las bases anteriores a la autenticación; haz una copia antes de actualizar.
+
+La versión de Python sale de `.python-version`, tanto en Render como en las pruebas.
 
 ## 👤 Autor
 

@@ -1,4 +1,4 @@
-from sqlmodel import SQLModel
+from sqlmodel import Field, SQLModel
 from datetime import datetime, timezone
 from pydantic import field_serializer, field_validator, model_validator
 from typing import Literal, Optional, List
@@ -63,6 +63,10 @@ class ConEmpaques(SQLModel):
 
 # --- MOVIMIENTOS ---
 
+class ConEnvio(SQLModel):
+    # Lo genera el formulario. Repetir la petición con el mismo valor no registra nada nuevo
+    envio_id: Optional[str] = Field(default=None, min_length=16, max_length=64)
+
 # Campos comunes, sin validar: las lecturas no deben fallar por datos antiguos
 class MovimientoBase(ConEmpaques):
     fecha: Optional[datetime] = None
@@ -75,7 +79,7 @@ class MovimientoBase(ConEmpaques):
     ruta_nombre: Optional[str] = None
     nota_terceros: Optional[str] = None
 
-class MovimientoCreate(MovimientoBase):
+class MovimientoCreate(MovimientoBase, ConEnvio):
     @field_validator("fecha")
     @classmethod
     def normalizar_fecha(cls, v):
@@ -95,7 +99,7 @@ class ItemDespacho(ConEmpaques):
     def validar_cantidad(cls, v):
         return cantidad_positiva(v)
 
-class DespachoCreate(SQLModel):
+class DespachoCreate(ConEnvio):
     """Salida de varios productos hacia un mismo destino."""
     fecha: Optional[datetime] = None
     periodo_id: int

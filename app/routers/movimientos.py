@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import joinedload
 from sqlmodel import Session, desc, select, func
 from app.core.auth import get_usuario_actual, requiere_admin
-from app.db.session import get_session
+from app.db.session import esperar_turno, get_session
 from app.core.pagination import paginate, Page, PaginationParams
 from app.models.inventory import Movimiento, Periodo, Producto, Semana, CategoriaProducto, TipoMovimiento, TipoDestino, Usuario
 from app.schemas.inventory import DespachoCreate, MovimientoCreate, MovimientoRead, MovimientoUpdate, MovimientoPaginated
@@ -39,6 +39,36 @@ def validar_empaques(cantidad: float, empaques: Optional[list]) -> None:
     if en_empaques > cantidad + 0.0001:
         raise HTTPException(status_code=400, detail="La cantidad no coincide con los empaques indicados.")
 
+def buscar_envio(session: Session, nuevos: list[Movimiento]) -> list[Movimiento]:
+    """Lo que ya se guardó con este mismo envío. Vacío si es la primera vez que llega."""
+    envio_id = nuevos[0].envio_id
+    if not envio_id:
+        return []
+    esperar_turno(session, f"envio:{envio_id}")
+    guardados = session.exec(select(Movimiento).where(Movimiento.envio_id == envio_id)).all()
+    campos = ("fecha", "producto_id", "cantidad", "tipo", "periodo_id", "semana_id", "destino_tipo", "ruta_nombre", "nota_terceros")
+    contenido = lambda movimientos: {tuple(getattr(m, c) for c in campos) for m in movimientos}
+    if guardados and contenido(guardados) != contenido(nuevos):
+        raise HTTPException(
+            status_code=409,
+            detail="Esto ya se había guardado con otros datos. Revísalo en Movimientos; si es un registro distinto, vuelve a enviarlo."
+        )
+    return guardados
+
+def validar_entrada_unica(session: Session, producto_id: int, periodo_id: int, excepto: Optional[int] = None) -> None:
+    """El grano admite una sola entrada por periodo."""
+    esperar_turno(session, f"grano:{producto_id}:{periodo_id}")
+    query = select(Movimiento.id).where(
+        Movimiento.producto_id == producto_id,
+        Movimiento.periodo_id == periodo_id,
+        Movimiento.tipo == TipoMovimiento.ENTRADA,
+        Movimiento.id != excepto if excepto else True
+    )
+    if session.exec(query).first():
+        raise HTTPException(status_code=400, detail=(
+            "Ya existe otra entrada de GRANO en este periodo." if excepto else "El GRANO solo puede tener una entrada por periodo."
+        ))
+
 @router.post("/despacho")
 def registrar_despacho(
     despacho: DespachoCreate,
@@ -63,13 +93,16 @@ def registrar_despacho(
     }
     if despacho.fecha:
         comunes["fecha"] = despacho.fecha
+    salidas = []
     for item in despacho.items:
         # El grano se controla por periodo, no por semana
         semana_id = None if categorias[item.producto_id] == CategoriaProducto.GRANO else despacho.semana_id
         datos_item = item.model_dump()
         validar_empaques(item.cantidad, datos_item["empaques"])
-        session.add(Movimiento(**datos_item, semana_id=semana_id, **comunes))
-    session.commit()
+        salidas.append(Movimiento(**datos_item, semana_id=semana_id, envio_id=despacho.envio_id, **comunes))
+    if not buscar_envio(session, salidas):
+        session.add_all(salidas)
+        session.commit()
     return {"registrados": len(ids)}
 
 @router.post("/", response_model=MovimientoRead)
@@ -82,16 +115,18 @@ def registrar_movimiento(
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
 
-    # --- VALIDACIONES DE NEGOCIO ---
-    if producto.categoria == CategoriaProducto.GRANO and movimiento.tipo == TipoMovimiento.ENTRADA:
-        query = select(Movimiento).where(
-            Movimiento.producto_id == movimiento.producto_id,
-            Movimiento.periodo_id == movimiento.periodo_id,
-            Movimiento.tipo == TipoMovimiento.ENTRADA
-        )
-        if session.exec(query).first():
-            raise HTTPException(status_code=400, detail="El GRANO solo puede tener una entrada por periodo.")
+    entrada_de_grano = producto.categoria == CategoriaProducto.GRANO and movimiento.tipo == TipoMovimiento.ENTRADA
+    if entrada_de_grano:
         movimiento.semana_id = None
+    db_movimiento = Movimiento.model_validate(movimiento.model_dump(exclude_none=True))
+    db_movimiento.usuario_id = usuario.id
+
+    if guardados := buscar_envio(session, [db_movimiento]):
+        return guardados[0]
+
+    # --- VALIDACIONES DE NEGOCIO ---
+    if entrada_de_grano:
+        validar_entrada_unica(session, movimiento.producto_id, movimiento.periodo_id)
 
     elif movimiento.tipo == TipoMovimiento.ENTRADA and not movimiento.semana_id:
         if entrada_requiere_semana(session, producto.categoria, movimiento.periodo_id):
@@ -103,8 +138,6 @@ def registrar_movimiento(
     validar_periodo_y_semana(session, movimiento.periodo_id, movimiento.semana_id)
     validar_empaques(movimiento.cantidad, movimiento.model_dump()["empaques"])
 
-    db_movimiento = Movimiento.model_validate(movimiento.model_dump(exclude_none=True))
-    db_movimiento.usuario_id = usuario.id
     session.add(db_movimiento)
     session.commit()
     session.refresh(db_movimiento)
@@ -183,14 +216,7 @@ def actualizar_movimiento(
         raise HTTPException(status_code=404, detail="Producto no encontrado")
     
     if producto.categoria == CategoriaProducto.GRANO and db_movimiento.tipo == TipoMovimiento.ENTRADA:
-        query = select(Movimiento).where(
-            Movimiento.producto_id == db_movimiento.producto_id,
-            Movimiento.periodo_id == db_movimiento.periodo_id,
-            Movimiento.tipo == TipoMovimiento.ENTRADA,
-            Movimiento.id != movimiento_id
-        )
-        if session.exec(query).first():
-            raise HTTPException(status_code=400, detail="Ya existe otra entrada de GRANO en este periodo.")
+        validar_entrada_unica(session, db_movimiento.producto_id, db_movimiento.periodo_id, excepto=movimiento_id)
         db_movimiento.semana_id = None
 
     elif db_movimiento.tipo == TipoMovimiento.ENTRADA and not db_movimiento.semana_id:

@@ -1,7 +1,5 @@
 import re
 
-from fastapi.routing import APIRoute
-
 from app.main import app
 
 PUBLICAS = {("GET", "/"), ("POST", "/auth/login")}
@@ -18,7 +16,7 @@ SOLO_ADMIN = {
     ("GET", "/usuarios/"), ("POST", "/usuarios/"), ("PATCH", "/usuarios/{usuario_id}"),
 }
 
-RUTAS = {(metodo, r.path) for r in app.routes if isinstance(r, APIRoute) for metodo in r.methods}
+RUTAS = {(metodo.upper(), ruta) for ruta, metodos in app.openapi()["paths"].items() for metodo in metodos}
 
 
 def rutas_con_estado(cliente, estado, rutas):
