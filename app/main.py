@@ -4,7 +4,7 @@ from sqlmodel import Session, select
 from app.core.auth import get_usuario_actual
 from app.core.config import settings
 from app.core.security import hash_password
-from app.db.session import create_db_and_tables, engine
+from app.db.session import bloqueo_de_arranque, create_db_and_tables, engine
 from app.models.inventory import Rol, Usuario
 from app.schemas.usuario import UsuarioCreate
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,8 +31,9 @@ def crear_primer_admin():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    create_db_and_tables()
-    crear_primer_admin()
+    with bloqueo_de_arranque():
+        create_db_and_tables()
+        crear_primer_admin()
     yield
 
 app = FastAPI(

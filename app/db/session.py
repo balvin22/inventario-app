@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from sqlalchemy import inspect, text
 from sqlmodel import SQLModel, create_engine, Session
 from app.core.config import settings
@@ -23,6 +24,17 @@ def get_session():
     with Session(engine) as session:
         yield session
 
+@contextmanager
+def bloqueo_de_arranque():
+    """Evita que varios procesos preparen la BD a la vez. Solo hace falta en PostgreSQL."""
+    if engine.dialect.name != "postgresql":
+        yield
+        return
+    with engine.begin() as conexion:
+        # Se libera solo al terminar la transacción; el número es un identificador arbitrario
+        conexion.execute(text("SELECT pg_advisory_xact_lock(727001)"))
+        yield
+
 def create_db_and_tables():
     """Crea las tablas definidas en los modelos"""
     SQLModel.metadata.create_all(engine)
@@ -32,9 +44,5 @@ def agregar_autor_a_movimientos():
     """create_all no modifica tablas existentes: agrega movimiento.usuario_id a las bases anteriores."""
     if "usuario_id" in {c["name"] for c in inspect(engine).get_columns("movimiento")}:
         return
-    # En PostgreSQL, IF NOT EXISTS cubre el arranque simultáneo de varios procesos
-    si_no_existe = "IF NOT EXISTS " if engine.dialect.name == "postgresql" else ""
     with engine.begin() as conexion:
-        conexion.execute(text(
-            f"ALTER TABLE movimiento ADD COLUMN {si_no_existe}usuario_id INTEGER REFERENCES usuario(id)"
-        ))
+        conexion.execute(text("ALTER TABLE movimiento ADD COLUMN usuario_id INTEGER REFERENCES usuario(id)"))
