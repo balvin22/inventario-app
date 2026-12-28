@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, Query, Response, HTTPException
+from sqlalchemy import case
 from sqlmodel import Session, select, func
 from app.db.session import get_session
 from openpyxl.utils import get_column_letter
-from typing import Optional, List
+from typing import Literal, Optional, List
 from pydantic import BaseModel
 import pandas as pd
 import math
@@ -19,6 +20,9 @@ from app.services.pdf_service import generar_pdf_entrega
 
 router = APIRouter(prefix="/reportes", tags=["Reportes e Indicadores"])
 
+# Situación del saldo de un producto
+EstadoStock = Literal["disponible", "agotado", "negativo"]
+
 class DatosActaGlobal(BaseModel):
     folio_id: str
     project_name: str
@@ -30,6 +34,36 @@ class DatosActaGlobal(BaseModel):
     search: Optional[str] = None
     categoria: Optional[str] = None
     periodo_id: Optional[int] = None
+    estado: Optional[EstadoStock] = None
+
+def consulta_productos(
+    search: Optional[str], categoria: Optional[str], periodo_id: Optional[int], estado: Optional[EstadoStock] = None
+):
+    """Filtros comunes del tablero, el Excel y el acta. Devuelve (consulta, columna con el saldo)."""
+    con_signo = case((Movimiento.tipo == TipoMovimiento.ENTRADA, Movimiento.cantidad), else_=-Movimiento.cantidad)
+    saldos = select(Movimiento.producto_id, func.sum(con_signo).label("saldo")).group_by(Movimiento.producto_id)
+    if periodo_id:
+        saldos = saldos.where(Movimiento.periodo_id == periodo_id)
+    saldos = saldos.subquery()
+    saldo = func.coalesce(saldos.c.saldo, 0)
+
+    query = select(Producto).outerjoin(saldos, saldos.c.producto_id == Producto.id)
+    if search:
+        query = query.where(Producto.nombre.ilike(f"%{search}%"))
+    if categoria and categoria != 'all':
+        query = query.where(Producto.categoria == categoria)
+    if estado:
+        query = query.where(condicion_estado(saldo, estado))
+    return query, saldo
+
+def condicion_estado(saldo, estado: EstadoStock):
+    # El margen evita que la imprecisión de los decimales cuente como saldo
+    margen = 0.0001
+    return {
+        "disponible": saldo > margen,
+        "negativo": saldo < -margen,
+        "agotado": saldo.between(-margen, margen),
+    }[estado]
 
 def totales_por_producto_y_periodo(
     session: Session,
@@ -162,7 +196,8 @@ def reporte_matrix_global(
     limit: int = Query(10, ge=1, le=100),
     search: Optional[str] = None,
     categoria: Optional[str] = None,
-    periodo_id: Optional[int] = None
+    periodo_id: Optional[int] = None,
+    estado: Optional[EstadoStock] = None
 ):
     # A. Obtener Headers (Periodos)
     query_periodos = select(Periodo).order_by(Periodo.fecha_inicio)
@@ -172,13 +207,7 @@ def reporte_matrix_global(
     periodos = session.exec(query_periodos).all()
     
     # B. Paginar las Filas (Productos)
-    query_prod = select(Producto)
-    
-    if search:
-        query_prod = query_prod.where(Producto.nombre.ilike(f"%{search}%"))
-    
-    if categoria and categoria != 'all':
-        query_prod = query_prod.where(Producto.categoria == categoria)
+    query_prod, _ = consulta_productos(search, categoria, periodo_id, estado)
     
     total_count = session.exec(select(func.count()).select_from(query_prod.subquery())).one()
     
@@ -213,8 +242,16 @@ def reporte_matrix_global(
 
         fila["global"] = { "entradas": g_in, "salidas": g_out, "balance": g_in - g_out }
         matrix.append(fila)
+    # Cuántos productos hay en cada situación, sin aplicar el filtro de estado
+    query_todos, saldo = consulta_productos(search, categoria, periodo_id)
+    todos = query_todos.with_only_columns(saldo.label("saldo")).subquery()
+    estados = ("disponible", "agotado", "negativo")
+    conteo = session.exec(select(
+        func.count(), *[func.count(case((condicion_estado(todos.c.saldo, e), 1))) for e in estados]
+    ).select_from(todos)).one()
             
     return {
+        "resumen": dict(zip(("total", *estados), conteo)),
         "headers": [{"id": p.id, "nombre": p.nombre} for p in periodos],
         "data": matrix,
         "pagination": {
@@ -427,7 +464,8 @@ def exportar_inventario_excel(
     session: Session = Depends(get_session),
     search: Optional[str] = None,
     categoria: Optional[str] = None,
-    periodo_id: Optional[int] = None
+    periodo_id: Optional[int] = None,
+    estado: Optional[EstadoStock] = None
 ):
     # 1. Obtener Periodos
     query_periodos = select(Periodo).order_by(Periodo.fecha_inicio)
@@ -436,13 +474,8 @@ def exportar_inventario_excel(
     periodos = session.exec(query_periodos).all()
 
     # 2. Obtener Productos
-    query_prod = select(Producto)
-    if search:
-        query_prod = query_prod.where(Producto.nombre.ilike(f"%{search}%"))
-    if categoria and categoria != 'all':
-        query_prod = query_prod.where(Producto.categoria == categoria)
-        
-    productos = session.exec(query_prod).all()
+    query_prod, _ = consulta_productos(search, categoria, periodo_id, estado)
+    productos = session.exec(query_prod.order_by(Producto.id)).all()
     
     totales = totales_por_producto_y_periodo(session, periodo_id)
     data_para_excel = []
@@ -528,11 +561,7 @@ def descargar_acta_entrega(
         periodos = session.exec(query_periodos).all()
         
         # 2. Obtener TODOS los Productos filtrados
-        query_prod = select(Producto)
-        if datos.search:
-            query_prod = query_prod.where(Producto.nombre.ilike(f"%{datos.search}%"))
-        if datos.categoria and datos.categoria != 'all':
-            query_prod = query_prod.where(Producto.categoria == datos.categoria)
+        query_prod, _ = consulta_productos(datos.search, datos.categoria, datos.periodo_id, datos.estado)
             
         # ¡AQUÍ ESTÁ LA CLAVE! -> .all() sin .limit() ni .offset()
         todos_productos = session.exec(query_prod.order_by(Producto.nombre)).all()
@@ -565,7 +594,7 @@ def descargar_acta_entrega(
             })
 
         # --- C. PREPARAR DATOS PARA JINJA ---
-        data_dict = datos.dict()
+        data_dict = datos.model_dump()
         data_dict["items"] = items_para_pdf # Inyectamos la lista calculada
         data_dict["date"] = datetime.now().strftime("%d/%m/%Y")
         

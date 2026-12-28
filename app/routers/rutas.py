@@ -9,7 +9,7 @@ router = APIRouter(prefix="/rutas", tags=["Catálogo de Rutas"])
 
 @router.get("/", response_model=list[RutaRead])
 def listar_rutas(session: Session = Depends(get_session)):
-    return session.exec(select(Ruta).where(Ruta.activa == True)).all()
+    return session.exec(select(Ruta).where(Ruta.activa == True).order_by(Ruta.nombre)).all()
 
 @router.post("/", response_model=RutaRead, dependencies=[Depends(requiere_admin)])
 def crear_ruta(ruta: RutaCreate, session: Session = Depends(get_session)):

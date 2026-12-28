@@ -27,24 +27,15 @@ def listar_productos(
     if categoria:
         query = query.where(Producto.categoria == categoria)
         
-    return paginate(session, query, pagination)
+    # Sin un orden único, PostgreSQL puede repetir u omitir filas entre páginas
+    return paginate(session, query.order_by(func.lower(Producto.nombre), Producto.id), pagination)
 
 @router.get("/stats")
 def obtener_estadisticas(session: Session = Depends(get_session)):
-    # count(1) es muy rápido en SQL
-    total = session.exec(select(func.count(Producto.id))).one()
-    
-    # Contamos por categoría
-    grano = session.exec(select(func.count(Producto.id)).where(Producto.categoria == CategoriaProducto.GRANO)).one()
-    galeria = session.exec(select(func.count(Producto.id)).where(Producto.categoria == CategoriaProducto.GALERIA)).one()
-    aseo = session.exec(select(func.count(Producto.id)).where(Producto.categoria == CategoriaProducto.ASEO)).one()
-    
-    return {
-        "all": total,
-        "grano": grano,
-        "galeria": galeria,
-        "aseo": aseo
-    }
+    conteo = dict(session.exec(
+        select(Producto.categoria, func.count(Producto.id)).group_by(Producto.categoria)
+    ).all())
+    return {"all": sum(conteo.values()), **{c.value: conteo.get(c, 0) for c in CategoriaProducto}}
 
 @router.get("/{producto_id}/stock")
 def obtener_stock(
