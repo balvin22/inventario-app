@@ -46,7 +46,7 @@ def create_db_and_tables():
 COLUMNAS_NUEVAS = {
     "movimiento": {
         "usuario_id": "INTEGER REFERENCES usuario(id)",
-        "empaque_nombre": "VARCHAR", "empaque_unidades": "FLOAT", "empaque_cantidad": "INTEGER",
+        "empaques": "JSON",
     },
     "producto": {
         "unidad": "VARCHAR", "stock_minimo": "FLOAT",

@@ -82,11 +82,10 @@ class Movimiento(SQLModel, table=True):
     usuario_id: Optional[int] = Field(default=None, foreign_key="usuario.id")
     usuario: Optional[Usuario] = Relationship()
 
-    # Cómo se contó, si fue por empaques. "cantidad" siempre es el total en unidades, sueltas incluidas.
+    # Cómo se contó, si fue por empaques: [{"nombre": "caja", "unidades": 24, "cantidad": 10}, ...].
+    # "cantidad" siempre es el total en unidades, sueltas incluidas.
     # Se copia del producto para que cambiar sus empaques no altere lo ya registrado
-    empaque_nombre: Optional[str] = None
-    empaque_unidades: Optional[float] = None
-    empaque_cantidad: Optional[int] = None
+    empaques: Optional[list] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
 
     # Salidas
     destino_tipo: Optional[TipoDestino] = None

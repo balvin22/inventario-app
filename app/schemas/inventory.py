@@ -16,16 +16,55 @@ def cantidad_positiva(valor: Optional[float]) -> Optional[float]:
         raise ValueError("La cantidad debe ser mayor que cero")
     return valor
 
-class ConEmpaque(SQLModel):
-    """Cómo se contó una cantidad: 10 cajas de 24. Van los tres datos o ninguno."""
-    empaque_nombre: Optional[str] = None
-    empaque_unidades: Optional[float] = None
-    empaque_cantidad: Optional[int] = None
+# --- EMPAQUES ---
+class Empaque(SQLModel):
+    nombre: str
+    unidades: float
+
+    @field_validator("nombre")
+    @classmethod
+    def validar_nombre(cls, v):
+        v = v.strip()
+        if not 0 < len(v) <= 20:
+            raise ValueError("El nombre del empaque debe tener entre 1 y 20 caracteres")
+        return v
+
+    @field_validator("unidades")
+    @classmethod
+    def validar_unidades(cls, v):
+        if not (0 < v < math.inf):
+            raise ValueError("Las unidades por empaque deben ser mayores que cero")
+        return v
+
+class EmpaqueContado(Empaque):
+    """Cuántos empaques completos se contaron: 10 cajas de 24."""
+    cantidad: int
+
+    @field_validator("cantidad")
+    @classmethod
+    def validar_cantidad(cls, v):
+        if v <= 0:
+            raise ValueError("El número de empaques debe ser mayor que cero")
+        return v
+
+def sin_repetir(empaques: Optional[list]) -> Optional[list]:
+    if empaques and len({(e.nombre.lower(), e.unidades) for e in empaques}) != len(empaques):
+        raise ValueError("Hay dos empaques iguales")
+    return empaques or None
+
+class ConEmpaques(SQLModel):
+    # Puede combinar varios; lo que falte hasta la cantidad total son unidades sueltas
+    empaques: Optional[List[EmpaqueContado]] = None
+
+    @field_validator("empaques")
+    @classmethod
+    def validar_empaques(cls, v):
+        return sin_repetir(v)
 
 # --- MOVIMIENTOS ---
 
 # Campos comunes, sin validar: las lecturas no deben fallar por datos antiguos
-class MovimientoBase(ConEmpaque):
+class MovimientoBase(ConEmpaques):
     fecha: Optional[datetime] = None
     producto_id: int
     cantidad: float
@@ -47,7 +86,7 @@ class MovimientoCreate(MovimientoBase):
     def validar_cantidad(cls, v):
         return cantidad_positiva(v)
 
-class ItemDespacho(ConEmpaque):
+class ItemDespacho(ConEmpaques):
     producto_id: int
     cantidad: float
 
@@ -80,7 +119,7 @@ class DespachoCreate(SQLModel):
             raise ValueError("Hay productos repetidos en el despacho")
         return v
 
-class MovimientoUpdate(ConEmpaque):
+class MovimientoUpdate(ConEmpaques):
     fecha: Optional[datetime] = None
     producto_id: Optional[int] = None
     cantidad: Optional[float] = None
@@ -152,25 +191,6 @@ class SemanaRead(SemanaCreate):
     id: int
 
 # --- PRODUCTOS ---
-class Empaque(SQLModel):
-    nombre: str
-    unidades: float
-
-    @field_validator("nombre")
-    @classmethod
-    def validar_nombre(cls, v):
-        v = v.strip()
-        if not 0 < len(v) <= 20:
-            raise ValueError("El nombre del empaque debe tener entre 1 y 20 caracteres")
-        return v
-
-    @field_validator("unidades")
-    @classmethod
-    def validar_unidades(cls, v):
-        if not (0 < v < math.inf):
-            raise ValueError("Las unidades por empaque deben ser mayores que cero")
-        return v
-
 class ProductoBase(SQLModel):
     nombre: str
     categoria: CategoriaProducto
@@ -217,10 +237,7 @@ class ProductoCreate(ProductoBase):
     @field_validator("empaques")
     @classmethod
     def validar_empaques(cls, v):
-        v = v or []
-        if len({(e.nombre.lower(), e.unidades) for e in v}) != len(v):
-            raise ValueError("Hay dos empaques iguales")
-        return v or None
+        return sin_repetir(v)
 
     @model_validator(mode="after")
     def validar_medida(self):
