@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from fastapi.responses import StreamingResponse
 from app.core.pagination import Page
 from app.schemas.inventory import StockItem
+from app.routers.productos import calcular_stock
 from app.models.inventory import Movimiento, TipoMovimiento, Producto, Periodo, Semana, TipoDestino
 
 from app.core.unidades import equivalencia, presentacion as presentacion_escrita, redondear
@@ -100,15 +101,26 @@ def totales_por_producto_y_periodo(
     periodo_id: Optional[int] = None,
     producto_ids: Optional[List[int]] = None
 ) -> dict:
-    """Suma las cantidades en una sola consulta: {(producto_id, periodo_id, tipo): total}."""
+    """
+    Suma las cantidades en una sola consulta: {(producto_id, periodo_id, tipo): total}.
+    Los ajustes por conteo van aparte y con signo, en (producto_id, periodo_id, "ajuste").
+    """
+    es_ajuste = Movimiento.ajuste.is_not(None)
     query = select(
-        Movimiento.producto_id, Movimiento.periodo_id, Movimiento.tipo, func.sum(Movimiento.cantidad)
-    ).group_by(Movimiento.producto_id, Movimiento.periodo_id, Movimiento.tipo)
+        Movimiento.producto_id, Movimiento.periodo_id, Movimiento.tipo, es_ajuste, func.sum(Movimiento.cantidad)
+    ).group_by(Movimiento.producto_id, Movimiento.periodo_id, Movimiento.tipo, es_ajuste)
     if periodo_id:
         query = query.where(Movimiento.periodo_id == periodo_id)
     if producto_ids is not None:
         query = query.where(Movimiento.producto_id.in_(producto_ids))
-    return {(prod, per, tipo): total for prod, per, tipo, total in session.exec(query).all()}
+    totales = {}
+    for prod, per, tipo, ajuste, total in session.exec(query).all():
+        if ajuste:
+            clave = (prod, per, "ajuste")
+            totales[clave] = totales.get(clave, 0) + (total if tipo == TipoMovimiento.ENTRADA else -total)
+        else:
+            totales[prod, per, tipo] = total
+    return totales
 
 # 1. Endpoint para saber el STOCK ACTUAL de un producto
 @router.get("/inventario-paginado", response_model=Page[StockItem])
@@ -153,8 +165,7 @@ def reporte_inventario_paginado(
             Movimiento.destino_tipo == TipoDestino.TERCERO
         )).one() or 0
         
-        total_salidas = salidas_rutas + salidas_terceros
-        stock = entradas - total_salidas
+        stock = calcular_stock(session, prod.id)
         
         reporte_data.append(StockItem(
             producto_id=prod.id,
@@ -258,21 +269,25 @@ def reporte_matrix_global(
             **presentacion(prod),
             "stock_minimo": prod.stock_minimo,
             "periodos": {},
-            "global": {"entradas": 0, "salidas": 0, "balance": 0} 
+            "global": {}
         }
         
         g_in = 0
         g_out = 0
+        g_aj = 0
         
         for per in periodos:
             t_in = totales.get((prod.id, per.id, TipoMovimiento.ENTRADA), 0)
             t_out = totales.get((prod.id, per.id, TipoMovimiento.SALIDA), 0)
             
-            fila["periodos"][per.id] = { "entradas": t_in, "salidas": t_out, "balance": t_in - t_out }
+            t_aj = totales.get((prod.id, per.id, "ajuste"), 0)
+
+            fila["periodos"][per.id] = { "entradas": t_in, "salidas": t_out, "ajustes": t_aj, "balance": t_in - t_out + t_aj }
             g_in += t_in
             g_out += t_out
+            g_aj += t_aj
 
-        fila["global"] = { "entradas": g_in, "salidas": g_out, "balance": g_in - g_out }
+        fila["global"] = { "entradas": g_in, "salidas": g_out, "ajustes": g_aj, "balance": g_in - g_out + g_aj }
         matrix.append(fila)
     # Cuántos productos hay en cada situación, sin aplicar el filtro de estado
     query_todos, saldo = consulta_productos(search, categoria, periodo_id)
@@ -400,14 +415,16 @@ def reporte_matrix_semanal(
             "terceros": {}
         }
         
-        movs_periodo = movs_por_producto[prod.id]
+        # Los ajustes por conteo se muestran aparte: no son recibos ni entregas
+        ajustes = sum(m.cantidad if m.tipo == TipoMovimiento.ENTRADA else -m.cantidad for m in movs_por_producto[prod.id] if m.ajuste)
+        movs_periodo = [m for m in movs_por_producto[prod.id] if not m.ajuste]
 
         t_in = sum(m.cantidad for m in movs_periodo if m.tipo == TipoMovimiento.ENTRADA)
         t_out = sum(m.cantidad for m in movs_periodo if m.tipo == TipoMovimiento.SALIDA)
         inicial = iniciales.get(prod.id, 0)
         fila["resumen"] = {
-            "inicial": inicial, "entradas": t_in, "salidas": t_out,
-            "balance": t_in - t_out, "final": inicial + t_in - t_out
+            "inicial": inicial, "entradas": t_in, "salidas": t_out, "ajustes": ajustes,
+            "balance": t_in - t_out + ajustes, "final": inicial + t_in - t_out + ajustes
         }
 
         # Si hay semanas, distribuir por semana
@@ -524,20 +541,19 @@ def preparar_reporte(session: Session, search: Optional[str], categoria: Optiona
     filas = []
     for prod in session.exec(query).all():
         por_periodo = {
-            p["id"]: tuple(redondear(totales.get((prod.id, p["id"], tipo), 0)) for tipo in (TipoMovimiento.ENTRADA, TipoMovimiento.SALIDA))
+            p["id"]: tuple(redondear(totales.get((prod.id, p["id"], clave), 0)) for clave in (TipoMovimiento.ENTRADA, TipoMovimiento.SALIDA, "ajuste"))
             for p in periodos
         }
-        entradas = redondear(sum(e for e, _ in por_periodo.values()))
-        salidas = redondear(sum(s for _, s in por_periodo.values()))
-        saldo = redondear(entradas - salidas)
+        entradas, salidas, ajustes = (redondear(sum(valores[i] for valores in por_periodo.values())) for i in range(3))
+        saldo = redondear(entradas - salidas + ajustes)
         filas.append({
             "ref": prod.id,
             "producto": " ".join(prod.nombre.split()),
             "categoria": CATEGORIAS[prod.categoria.value],
             "presentacion": presentacion_escrita(prod),
-            "entradas": entradas, "salidas": salidas, "saldo": saldo,
+            "entradas": entradas, "salidas": salidas, "ajustes": ajustes, "saldo": saldo,
             "periodos": por_periodo,
-            "balances": {p: redondear(e - s) for p, (e, s) in por_periodo.items()},
+            "balances": {p: redondear(e - s + a) for p, (e, s, a) in por_periodo.items()},
             # Dentro de un solo periodo no es lo que falta en bodega: también cuenta lo que venía de antes
             "equivale": describir_saldo(saldo, prod, "Déficit:" if periodo_id else "Faltan"),
             "estado": estado_de(saldo, None if periodo_id else prod.stock_minimo),
@@ -554,6 +570,8 @@ def preparar_reporte(session: Session, search: Optional[str], categoria: Optiona
         alcance.append(("Búsqueda", search))
     return {
         "filas": filas, "periodos": periodos, "alcance": alcance, "fecha": ahora_local().strftime("%d/%m/%Y"),
+        # Sin ajustes, la columna sobra
+        "con_ajustes": any(a for f in filas for _, _, a in f["periodos"].values()),
         "etiqueta_saldo": "Balance del periodo" if periodo_id else "Existencias",
     }
 
@@ -568,7 +586,7 @@ def exportar_inventario_excel(
     reporte = preparar_reporte(session, search, categoria, periodo_id, estado)
     alcance = [("Fecha", reporte["fecha"]), *reporte["alcance"], ("Productos", len(reporte["filas"]))]
     return StreamingResponse(
-        generar_excel_inventario(reporte["filas"], reporte["periodos"], alcance, reporte["etiqueta_saldo"]),
+        generar_excel_inventario(reporte["filas"], reporte["periodos"], alcance, reporte["etiqueta_saldo"], reporte["con_ajustes"]),
         headers={"Content-Disposition": 'attachment; filename="Reporte_Inventario.xlsx"'},
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )

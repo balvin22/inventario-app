@@ -77,10 +77,11 @@ def test_salida_requiere_destino(admin, base):
 
 # --- REGLAS POR CATEGORÍA ---
 
-def test_grano_solo_una_entrada_por_periodo(admin, datos, base):
-    assert admin.post("/movimientos/", json=base).status_code == 200
-    assert admin.post("/movimientos/", json=base).status_code == 400
-    assert admin.post("/movimientos/", json={**base, "periodo_id": datos.periodo("Febrero")}).status_code == 200
+def test_grano_admite_varias_entradas_por_periodo(admin, base):
+    for _ in range(2):
+        respuesta = admin.post("/movimientos/", json=base)
+        assert respuesta.status_code == 200 and respuesta.json()["semana_id"] is None
+    assert admin.get(f"/productos/{base['producto_id']}/stock").json()["stock_actual"] == 2 * base["cantidad"]
 
 
 def test_aseo_exige_semana_solo_si_el_periodo_tiene_semanas(admin, datos):

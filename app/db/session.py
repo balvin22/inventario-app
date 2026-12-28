@@ -55,6 +55,7 @@ COLUMNAS_NUEVAS = {
     "movimiento": {
         "usuario_id": "INTEGER REFERENCES usuario(id)",
         "empaques": "JSON", "envio_id": "VARCHAR",
+        "ajuste": "VARCHAR", "contado": "FLOAT",
     },
     "producto": {
         "unidad": "VARCHAR", "stock_minimo": "FLOAT",

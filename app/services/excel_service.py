@@ -60,11 +60,13 @@ def _anchos(hoja, anchos):
 def _ancho(textos, minimo, maximo):
     return min(max([len(t) * 1.1 + 5 for t in textos] + [minimo]), maximo)
 
-def _hoja_inventario(hoja, filas, alcance, etiqueta_saldo):
-    columnas = ["Ref.", "Producto", "Categoría", "Presentación", "Entradas", "Salidas", etiqueta_saldo, "Equivale a", "Estado"]
+def _hoja_inventario(hoja, filas, alcance, etiqueta_saldo, con_ajustes):
+    ajustes = ["Ajustes"] if con_ajustes else []
+    columnas = ["Ref.", "Producto", "Categoría", "Presentación", "Entradas", "Salidas", *ajustes, etiqueta_saldo, "Equivale a", "Estado"]
+    c_saldo = 7 + len(ajustes)
     inicio = _portada(hoja, "Inventario", alcance, len(columnas))
     for i, nombre in enumerate(columnas, 1):
-        _encabezado(hoja, inicio, i, nombre, derecha=nombre in ("Entradas", "Salidas", etiqueta_saldo))
+        _encabezado(hoja, inicio, i, nombre, derecha=nombre in ("Entradas", "Salidas", "Ajustes", etiqueta_saldo))
     hoja.row_dimensions[inicio].height = 24
 
     for n, f in enumerate(filas, inicio + 1):
@@ -76,9 +78,11 @@ def _hoja_inventario(hoja, filas, alcance, etiqueta_saldo):
         _texto(hoja, n, 4, f["presentacion"], font=Font(name="Calibri", size=10, color=GRIS), alignment=medio)
         _numero(hoja, n, 5, f["entradas"])
         _numero(hoja, n, 6, f["salidas"])
-        _numero(hoja, n, 7, f["saldo"], negrita=True)
-        _texto(hoja, n, 8, f["equivale"], font=Font(name="Calibri", size=10, color=ROJO if f["saldo"] < 0 else "44403C"), alignment=medio)
-        _texto(hoja, n, 9, f["estado"], font=Font(name="Calibri", size=11, bold=True, color=COLOR_ESTADO[f["estado"]]), alignment=medio)
+        if con_ajustes:
+            _numero(hoja, n, 7, f["ajustes"])
+        _numero(hoja, n, c_saldo, f["saldo"], negrita=True)
+        _texto(hoja, n, c_saldo + 1, f["equivale"], font=Font(name="Calibri", size=10, color=ROJO if f["saldo"] < 0 else "44403C"), alignment=medio)
+        _texto(hoja, n, c_saldo + 2, f["estado"], font=Font(name="Calibri", size=11, bold=True, color=COLOR_ESTADO[f["estado"]]), alignment=medio)
         for columna in range(1, len(columnas) + 1):
             celda = hoja.cell(n, columna)
             celda.border = Border(bottom=LINEA)
@@ -88,7 +92,7 @@ def _hoja_inventario(hoja, filas, alcance, etiqueta_saldo):
 
     _anchos(hoja, [
         8, _ancho([f["producto"] for f in filas], 24, 48), 12, _ancho([f["presentacion"] for f in filas], 16, 40),
-        13, 13, max(15, len(etiqueta_saldo) + 3), _ancho([f["equivale"] for f in filas], 18, 52), 17,
+        13, 13, *[13 for _ in ajustes], max(15, len(etiqueta_saldo) + 3), _ancho([f["equivale"] for f in filas], 18, 52), 17,
     ])
     hoja.freeze_panes = hoja.cell(inicio + 1, 3)
     if filas:
@@ -97,21 +101,23 @@ def _hoja_inventario(hoja, filas, alcance, etiqueta_saldo):
         _texto(hoja, inicio + 1, 2, "Ningún producto coincide con los filtros", font=Font(name="Calibri", italic=True, color=GRIS))
     _imprimir(hoja, f"{inicio}:{inicio}", "Inventario")
 
-def _hoja_periodos(hoja, filas, periodos, alcance):
+def _hoja_periodos(hoja, filas, periodos, alcance, con_ajustes):
     grupos = [(p["nombre"], p["id"]) for p in periodos] + [("Total", None)]
-    inicio = _portada(hoja, "Movimiento por periodo", alcance, 2 + 3 * len(grupos))
+    titulos = ("Entradas", "Salidas", *(["Ajustes"] if con_ajustes else []), "Balance")
+    ancho = len(titulos)
+    inicio = _portada(hoja, "Movimiento por periodo", alcance, 2 + ancho * len(grupos))
     for i, nombre in enumerate(("Ref.", "Producto"), 1):
         _encabezado(hoja, inicio, i, nombre)
         _encabezado(hoja, inicio + 1, i, None)
         hoja.merge_cells(start_row=inicio, end_row=inicio + 1, start_column=i, end_column=i)
     for g, (nombre, _) in enumerate(grupos):
-        columna = 3 + 3 * g
-        for i, titulo in enumerate(("Entradas", "Salidas", "Balance")):
+        columna = 3 + ancho * g
+        for i, titulo in enumerate(titulos):
             _encabezado(hoja, inicio, columna + i, nombre if i == 0 else None).alignment = Alignment(horizontal="center", vertical="center")
             _encabezado(hoja, inicio + 1, columna + i, titulo, derecha=True)
             hoja.cell(inicio, columna + i).border = Border(left=SEPARADOR if i == 0 else None)
         hoja.cell(inicio + 1, columna).border = Border(left=SEPARADOR, bottom=Side(style="medium", color=VERDE))
-        hoja.merge_cells(start_row=inicio, end_row=inicio, start_column=columna, end_column=columna + 2)
+        hoja.merge_cells(start_row=inicio, end_row=inicio, start_column=columna, end_column=columna + ancho - 1)
 
     for n, f in enumerate(filas, inicio + 2):
         _texto(hoja, n, 1, f["ref"], font=Font(name="Calibri", size=10, color=GRIS), alignment=Alignment(horizontal="left", vertical="center", indent=1))
@@ -119,29 +125,29 @@ def _hoja_periodos(hoja, filas, periodos, alcance):
         for celda in (hoja.cell(n, 1), hoja.cell(n, 2)):
             celda.border = Border(bottom=LINEA)
         for g, (_, periodo_id) in enumerate(grupos):
-            columna = 3 + 3 * g
-            entradas, salidas = f["periodos"].get(periodo_id, (0, 0)) if periodo_id else (f["entradas"], f["salidas"])
-            saldo = f["saldo"] if periodo_id is None else f["balances"].get(periodo_id, 0)
-            for i, valor in enumerate((entradas, salidas, saldo)):
+            columna = 3 + ancho * g
+            entradas, salidas, ajustes = f["periodos"][periodo_id] if periodo_id else (f["entradas"], f["salidas"], f["ajustes"])
+            saldo = f["balances"][periodo_id] if periodo_id else f["saldo"]
+            for i, valor in enumerate((entradas, salidas, *([ajustes] if con_ajustes else []), saldo)):
                 # Un cero sin movimientos distrae: se deja en gris
-                celda = _numero(hoja, n, columna + i, valor, negrita=i == 2, color="1C1917" if valor else "A8A29E")
+                celda = _numero(hoja, n, columna + i, valor, negrita=i == ancho - 1, color="1C1917" if valor else "A8A29E")
                 celda.border = Border(bottom=LINEA, left=SEPARADOR if i == 0 else None)
                 if periodo_id is None:
                     celda.fill = PatternFill("solid", fgColor=CLARO)
         hoja.row_dimensions[n].height = 21
 
-    _anchos(hoja, [8, _ancho([f["producto"] for f in filas], 24, 48)] + [13.5] * (3 * len(grupos)))
+    _anchos(hoja, [8, _ancho([f["producto"] for f in filas], 24, 48)] + [13.5] * (ancho * len(grupos)))
     hoja.row_dimensions[inicio].height = hoja.row_dimensions[inicio + 1].height = 21
     hoja.freeze_panes = hoja.cell(inicio + 2, 3)
     _imprimir(hoja, f"{inicio}:{inicio + 1}", "Movimiento por periodo")
 
-def generar_excel_inventario(filas: list, periodos: list, alcance: list, etiqueta_saldo: str) -> BytesIO:
+def generar_excel_inventario(filas: list, periodos: list, alcance: list, etiqueta_saldo: str, con_ajustes: bool = False) -> BytesIO:
     libro = Workbook()
     libro.properties.creator, libro.properties.title = "InventarioApp", "Inventario"
     libro.active.title = "Inventario"
-    _hoja_inventario(libro.active, filas, alcance, etiqueta_saldo)
+    _hoja_inventario(libro.active, filas, alcance, etiqueta_saldo, con_ajustes)
     if len(periodos) > 1 and filas: # Con uno solo repetiría la primera hoja
-        _hoja_periodos(libro.create_sheet("Por periodo"), filas, periodos, alcance)
+        _hoja_periodos(libro.create_sheet("Por periodo"), filas, periodos, alcance, con_ajustes)
     salida = BytesIO()
     libro.save(salida)
     salida.seek(0)

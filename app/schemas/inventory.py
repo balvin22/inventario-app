@@ -123,6 +123,21 @@ class DespachoCreate(ConEnvio):
             raise ValueError("Hay productos repetidos en el despacho")
         return v
 
+class AjusteCreate(ConEnvio):
+    """Deja las existencias de un producto en lo que se contó en bodega."""
+    producto_id: int
+    periodo_id: int
+    contado: float
+    esperado: float # Las existencias que mostraba la pantalla al contar
+    motivo: Literal["conteo", "dano", "vencimiento", "perdida"] = "conteo"
+
+    @field_validator("contado")
+    @classmethod
+    def validar_contado(cls, v):
+        if not (0 <= v < math.inf):
+            raise ValueError("Lo contado no puede ser menor que cero")
+        return v
+
 class MovimientoUpdate(ConEmpaques):
     fecha: Optional[datetime] = None
     producto_id: Optional[int] = None
@@ -157,6 +172,8 @@ class MovimientoRead(MovimientoBase):
     fecha: datetime
     usuario_id: Optional[int] = None
     usuario_nombre: Optional[str] = None
+    ajuste: Optional[str] = None
+    contado: Optional[float] = None
     # Opcional: Agregar nombre del producto para evitar joins extras en frontend
     # producto_nombre: Optional[str] = None 
 

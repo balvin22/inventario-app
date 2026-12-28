@@ -87,6 +87,10 @@ class Movimiento(SQLModel, table=True):
     # Se copia del producto para que cambiar sus empaques no altere lo ya registrado
     empaques: Optional[list] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
 
+    # Solo en los ajustes de existencias: el motivo y lo que se contó en bodega. La cantidad es la diferencia
+    ajuste: Optional[str] = None
+    contado: Optional[float] = None
+
     # Identifica el envío del formulario: si se repite por un corte de conexión, no se registra dos veces
     envio_id: Optional[str] = None
 

@@ -53,7 +53,7 @@ Salvo `/` y `/auth/login`, todas las rutas exigen la cabecera `Authorization: Be
 |---|:---:|:---:|
 | Consultar inventario y descargar reportes | ✅ | ✅ |
 | Registrar y editar movimientos | ✅ | ✅ |
-| Borrar movimientos | ✅ | — |
+| Borrar movimientos y ajustar existencias | ✅ | — |
 | Gestionar productos, periodos, semanas y rutas | ✅ | — |
 | Gestionar usuarios | ✅ | — |
 
@@ -61,10 +61,11 @@ El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMI
 
 ## 📏 Reglas de inventario
 
-- **Grano:** una sola entrada por periodo, sin semana.
+- **Grano:** se registra por periodo, sin semana. Admite varias entradas por periodo.
 - **Galería:** las entradas siempre requieren semana.
 - **Aseo:** las entradas requieren semana solo si el periodo tiene semanas creadas.
 - Cada registro lleva un identificador de envío (`envio_id`): si se corta la conexión y se vuelve a enviar, no se guarda dos veces.
+- Un **ajuste** deja las existencias en lo que se contó en bodega: guarda la diferencia como un movimiento aparte, con motivo, autor y cantidad contada. Los reportes no lo mezclan con entradas ni salidas. No se edita: se elimina y se registra otro.
 - Un **despacho** registra la salida de varios productos a un mismo destino: se guardan todos o ninguno.
 - El saldo de un periodo parte del saldo final de los anteriores, ordenados por fecha de inicio.
 - Las cantidades se guardan siempre en la **unidad** del producto (bolsa, libra…). Un movimiento puede combinar varios **empaques** y unidades sueltas (10 cajas × 24 + 5 cajas × 12 + 3): se guarda el total y, aparte, cómo se contó.
@@ -82,7 +83,7 @@ El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMI
 | Historial | `GET /historial` (administrador) |
 | Usuarios | `GET/POST /usuarios` · `PATCH /usuarios/{id}` |
 | Productos | `GET/POST /productos` · `PUT/DELETE /productos/{id}` · `GET /productos/stats` · `GET /productos/stock` · `GET /productos/{id}/stock` |
-| Movimientos | `GET/POST /movimientos` · `PATCH/DELETE /movimientos/{id}` · `POST /movimientos/despacho` |
+| Movimientos | `GET/POST /movimientos` · `PATCH/DELETE /movimientos/{id}` · `POST /movimientos/despacho` · `POST /movimientos/ajuste` |
 | Periodos | `GET/POST /periodos` · `PUT/DELETE /periodos/{id}` · `GET/POST /periodos/{id}/semanas` · `PUT/DELETE /periodos/semanas/{id}` |
 | Rutas | `GET/POST /rutas` · `PUT/DELETE /rutas/{id}` |
 | Reportes | `/reportes/inventario-paginado` · `/reportes/dashboard/matrix/global` · `/reportes/consumo-ruta` · `/reportes/exportar-excel` · `/reportes/descargar-acta-pdf` |
