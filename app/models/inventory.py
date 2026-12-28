@@ -60,7 +60,11 @@ class Producto(SQLModel, table=True):
     nombre: str
     categoria: CategoriaProducto 
     descripcion: Optional[str] = None
-    unidad: Optional[str] = None # Cómo se cuenta: kg, unidades, bolsas...
+    unidad: Optional[str] = None # En qué se cuentan las cantidades: bolsa, libra, taco...
+    contenido: Optional[float] = None # Lo que trae cada unidad: 500
+    contenido_medida: Optional[str] = None # ... g
+    # Formas en que puede venir: [{"nombre": "caja", "unidades": 24}, ...]. La primera es la habitual
+    empaques: Optional[list] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
     stock_minimo: Optional[float] = None # Por debajo o igual, se avisa de que está por agotarse
 
 class Movimiento(SQLModel, table=True):
@@ -77,6 +81,12 @@ class Movimiento(SQLModel, table=True):
     # Quién lo registró (vacío en los movimientos anteriores a la autenticación)
     usuario_id: Optional[int] = Field(default=None, foreign_key="usuario.id")
     usuario: Optional[Usuario] = Relationship()
+
+    # Cómo se contó, si fue por empaques. "cantidad" siempre es el total en unidades, sueltas incluidas.
+    # Se copia del producto para que cambiar sus empaques no altere lo ya registrado
+    empaque_nombre: Optional[str] = None
+    empaque_unidades: Optional[float] = None
+    empaque_cantidad: Optional[int] = None
 
     # Salidas
     destino_tipo: Optional[TipoDestino] = None

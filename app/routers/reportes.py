@@ -56,6 +56,12 @@ def consulta_productos(
         query = query.where(condicion_estado(saldo, estado, minimo_aplicable(periodo_id)))
     return query, saldo
 
+def presentacion(prod: Producto) -> dict:
+    return {
+        "unidad": prod.unidad, "contenido": prod.contenido,
+        "contenido_medida": prod.contenido_medida, "empaques": prod.empaques,
+    }
+
 def minimo_aplicable(periodo_id: Optional[int]):
     """El mínimo se compara con las existencias reales, no con el saldo de un solo periodo."""
     return cast(null(), Float) if periodo_id else Producto.stock_minimo
@@ -243,7 +249,7 @@ def reporte_matrix_global(
             "producto_id": prod.id,
             "nombre": prod.nombre,
             "categoria": prod.categoria,
-            "unidad": prod.unidad,
+            **presentacion(prod),
             "stock_minimo": prod.stock_minimo,
             "periodos": {},
             "global": {"entradas": 0, "salidas": 0, "balance": 0} 
@@ -381,7 +387,7 @@ def reporte_matrix_semanal(
             "producto_id": prod.id,
             "nombre": prod.nombre,
             "categoria": prod.categoria,
-            "unidad": prod.unidad,
+            **presentacion(prod),
             "semanas": {},
             "resumen": {"entradas": 0, "salidas": 0, "balance": 0},
             "rutas": {},

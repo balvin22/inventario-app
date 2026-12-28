@@ -44,8 +44,14 @@ def create_db_and_tables():
 # create_all no modifica las tablas que ya existen. Aquí solo se añaden columnas que admiten vacío:
 # nunca se cambian ni se borran datos guardados
 COLUMNAS_NUEVAS = {
-    "movimiento": {"usuario_id": "INTEGER REFERENCES usuario(id)"},
-    "producto": {"unidad": "VARCHAR", "stock_minimo": "FLOAT"},
+    "movimiento": {
+        "usuario_id": "INTEGER REFERENCES usuario(id)",
+        "empaque_nombre": "VARCHAR", "empaque_unidades": "FLOAT", "empaque_cantidad": "INTEGER",
+    },
+    "producto": {
+        "unidad": "VARCHAR", "stock_minimo": "FLOAT",
+        "contenido": "FLOAT", "contenido_medida": "VARCHAR", "empaques": "JSON",
+    },
 }
 
 def agregar_columnas_nuevas():

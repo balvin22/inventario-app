@@ -66,7 +66,7 @@ def obtener_stock(
 # 2. CREAR (POST)
 @router.post("/", response_model=ProductoRead, dependencies=[Depends(requiere_admin)])
 def crear_producto(producto: ProductoCreate, session: Session = Depends(get_session)):
-    db_producto = Producto.model_validate(producto)
+    db_producto = Producto.model_validate(producto.model_dump())
     session.add(db_producto)
     session.commit()
     session.refresh(db_producto)
