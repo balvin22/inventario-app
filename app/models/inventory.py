@@ -87,6 +87,9 @@ class Movimiento(SQLModel, table=True):
     # Se copia del producto para que cambiar sus empaques no altere lo ya registrado
     empaques: Optional[list] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
 
+    # Identifica el envío del formulario: si se repite por un corte de conexión, no se registra dos veces
+    envio_id: Optional[str] = None
+
     # Salidas
     destino_tipo: Optional[TipoDestino] = None
     ruta_nombre: Optional[str] = None

@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, Query, Response, HTTPException
 from sqlalchemy import Float, and_, case, cast, null
 from sqlmodel import Session, select, func
+from app.core.auth import ahora_utc
+from app.core.config import settings
 from app.db.session import get_session
 from openpyxl.utils import get_column_letter
 from typing import Literal, Optional, List
@@ -8,7 +10,8 @@ from pydantic import BaseModel
 import pandas as pd
 import math
 from io import BytesIO
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from fastapi.responses import StreamingResponse
 from app.core.pagination import Page
 from app.schemas.inventory import StockItem
@@ -22,6 +25,9 @@ router = APIRouter(prefix="/reportes", tags=["Reportes e Indicadores"])
 
 # Situación del saldo de un producto
 EstadoStock = Literal["disponible", "bajo", "agotado", "negativo"]
+
+def ahora_local() -> datetime:
+    return ahora_utc().replace(tzinfo=timezone.utc).astimezone(ZoneInfo(settings.ZONA_HORARIA))
 
 class DatosActaGlobal(BaseModel):
     folio_id: str
@@ -630,7 +636,7 @@ def descargar_acta_entrega(
         # --- C. PREPARAR DATOS PARA JINJA ---
         data_dict = datos.model_dump()
         data_dict["items"] = items_para_pdf # Inyectamos la lista calculada
-        data_dict["date"] = datetime.now().strftime("%d/%m/%Y")
+        data_dict["date"] = ahora_local().strftime("%d/%m/%Y")
         
         # --- D. GENERAR PDF ---
         pdf_bytes = generar_pdf_entrega(data_dict)

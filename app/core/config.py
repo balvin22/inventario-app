@@ -20,6 +20,9 @@ class Settings(BaseSettings):
 
     SESION_HORAS: int = 12
 
+    # Para las fechas que se imprimen: el servidor trabaja en UTC
+    ZONA_HORARIA: str = "America/Bogota"
+
     # Muestra cada consulta SQL en consola (solo para depurar)
     SQL_ECHO: bool = False
 

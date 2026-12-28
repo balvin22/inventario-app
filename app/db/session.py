@@ -1,6 +1,6 @@
 from contextlib import contextmanager
-from sqlalchemy import inspect, text
-from sqlmodel import SQLModel, create_engine, Session
+from sqlalchemy import func, inspect, text
+from sqlmodel import SQLModel, create_engine, select, Session
 from app.core.config import settings
 
 # 1. Obtenemos la URL desde nuestra configuración
@@ -36,6 +36,14 @@ def bloqueo_de_arranque():
         conexion.execute(text("SELECT pg_advisory_xact_lock(727001)"))
         yield
 
+def esperar_turno(session: Session, clave: str) -> None:
+    """
+    Hace que las peticiones con la misma clave pasen de una en una hasta que termine su transacción.
+    Así, comprobar y guardar es seguro aunque lleguen a la vez. Solo hace falta en PostgreSQL.
+    """
+    if engine.dialect.name == "postgresql":
+        session.exec(select(func.pg_advisory_xact_lock(func.hashtext(clave))))
+
 def create_db_and_tables():
     """Crea las tablas definidas en los modelos"""
     SQLModel.metadata.create_all(engine)
@@ -46,7 +54,7 @@ def create_db_and_tables():
 COLUMNAS_NUEVAS = {
     "movimiento": {
         "usuario_id": "INTEGER REFERENCES usuario(id)",
-        "empaques": "JSON",
+        "empaques": "JSON", "envio_id": "VARCHAR",
     },
     "producto": {
         "unidad": "VARCHAR", "stock_minimo": "FLOAT",
