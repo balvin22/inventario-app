@@ -10,8 +10,11 @@ import math
 
 router = APIRouter(prefix="/movimientos", tags=["Movimientos"])
 
-# Sus entradas se registran por semana (el GRANO entra una vez por periodo)
-CATEGORIAS_CON_SEMANA = (CategoriaProducto.GALERIA, CategoriaProducto.ASEO)
+def entrada_requiere_semana(session: Session, categoria: CategoriaProducto, periodo_id: int) -> bool:
+    """GALERIA siempre se registra por semana; ASEO solo si el periodo tiene semanas creadas."""
+    if categoria == CategoriaProducto.ASEO:
+        return session.exec(select(Semana.id).where(Semana.periodo_id == periodo_id)).first() is not None
+    return categoria == CategoriaProducto.GALERIA
 
 def validar_periodo_y_semana(session: Session, periodo_id: int, semana_id: Optional[int]) -> None:
     if not session.get(Periodo, periodo_id):
@@ -42,8 +45,8 @@ def registrar_movimiento(
             raise HTTPException(status_code=400, detail="El GRANO solo puede tener una entrada por periodo.")
         movimiento.semana_id = None
 
-    elif producto.categoria in CATEGORIAS_CON_SEMANA and movimiento.tipo == TipoMovimiento.ENTRADA:
-        if not movimiento.semana_id:
+    elif movimiento.tipo == TipoMovimiento.ENTRADA and not movimiento.semana_id:
+        if entrada_requiere_semana(session, producto.categoria, movimiento.periodo_id):
             raise HTTPException(status_code=400, detail=f"Las entradas de {producto.categoria.name} requieren semana.")
 
     if movimiento.tipo == TipoMovimiento.SALIDA:
@@ -139,8 +142,8 @@ def actualizar_movimiento(
             raise HTTPException(status_code=400, detail="Ya existe otra entrada de GRANO en este periodo.")
         db_movimiento.semana_id = None
 
-    if producto.categoria in CATEGORIAS_CON_SEMANA and db_movimiento.tipo == TipoMovimiento.ENTRADA:
-        if not db_movimiento.semana_id:
+    elif db_movimiento.tipo == TipoMovimiento.ENTRADA and not db_movimiento.semana_id:
+        if entrada_requiere_semana(session, producto.categoria, db_movimiento.periodo_id):
             raise HTTPException(status_code=400, detail=f"Falta semana para {producto.categoria.name}.")
 
     if db_movimiento.tipo == TipoMovimiento.SALIDA:
