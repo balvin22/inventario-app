@@ -12,7 +12,7 @@ API REST para gestionar el inventario de una bodega que despacha productos por r
 - **Periodos y semanas** para organizar la operación mes a mes.
 - **Catálogo de rutas** de distribución.
 - **Reportes e indicadores:** inventario paginado, matriz global y por periodo, consumo por ruta.
-- **Exportación a Excel** (pandas + openpyxl).
+- **Exportación a Excel** (openpyxl): existencias con su equivalente en empaques, y una segunda hoja por periodo.
 - **Actas de entrega en PDF** generadas desde una plantilla HTML (Jinja2 + WeasyPrint).
 - **Datos de prueba** con `seed.py` (Faker en español de Colombia).
 
@@ -23,7 +23,7 @@ API REST para gestionar el inventario de una bodega que despacha productos por r
 | Framework | FastAPI · Uvicorn |
 | ORM y validación | SQLModel (SQLAlchemy 2 + Pydantic 2) |
 | Base de datos | PostgreSQL en producción · SQLite en local |
-| Reportes | pandas · openpyxl · Jinja2 · WeasyPrint |
+| Reportes | openpyxl · Jinja2 · WeasyPrint |
 | Autenticación | Sesiones con token en la base de datos · contraseñas con scrypt |
 | Pruebas | pytest · GitHub Actions |
 | Configuración | pydantic-settings (`.env`) |
@@ -38,7 +38,8 @@ app/
 ├── models/      # tablas SQLModel: Periodo, Semana, Producto, Movimiento, Ruta, Usuario, Sesion
 ├── schemas/     # modelos de entrada y salida
 ├── routers/     # auth, usuarios, periodos, productos, movimientos, rutas, reportes
-├── services/    # generación de PDF
+├── services/    # generación de PDF y Excel
+├── static/      # tipografía Inter del acta (licencia OFL)
 └── templates/   # plantilla HTML del acta de entrega
 tests/           # pruebas automáticas
 seed.py          # carga datos de prueba

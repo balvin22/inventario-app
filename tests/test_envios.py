@@ -84,4 +84,4 @@ def test_el_acta_lleva_la_fecha_de_colombia(admin, monkeypatch):
     monkeypatch.setattr("app.routers.reportes.generar_pdf_entrega", lambda d: recibido.update(d) or b"%PDF")
     monkeypatch.setattr("app.routers.reportes.ahora_utc", lambda: datetime(2026, 12, 29, 1, 0))  # 8 p. m. del 28
     assert admin.post("/reportes/descargar-acta-pdf", json=ACTA).status_code == 200
-    assert recibido["date"] == "28/12/2026"
+    assert recibido["fecha"] == "28/12/2026"

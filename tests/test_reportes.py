@@ -74,9 +74,9 @@ def test_el_saldo_pasa_de_un_periodo_al_siguiente(admin, datos):
 
 def test_excel(admin, inventario):
     respuesta = admin.get("/reportes/exportar-excel")
-    titulos, *filas = load_workbook(BytesIO(respuesta.content)).active.values
+    titulos, *filas = list(load_workbook(BytesIO(respuesta.content)).active.values)[3:]
     arroz = dict(zip(titulos, next(f for f in filas if f[1] == "Arroz")))
-    assert (arroz["Total Entradas"], arroz["Total Salidas"], arroz["Balance Total"]) == (10, 5, 5)
+    assert (arroz["Entradas"], arroz["Salidas"], arroz["Existencias"]) == (10, 5, 5)
 
 
 def test_los_reportes_no_consultan_por_cada_producto(admin, datos, inventario, base_vacia):
@@ -128,7 +128,7 @@ def test_el_pdf_se_genera_sin_acceso_a_recursos_externos(monkeypatch):
         def __init__(self, **kwargs):
             opciones.update(kwargs)
 
-        def write_pdf(self):
+        def write_pdf(self, **_):
             return b""
 
     monkeypatch.setattr(pdf_service, "HTML", HTMLFalso)
@@ -166,11 +166,68 @@ def test_resumen_y_filtro_por_estado(admin, por_estado):
     assert admin.get("/reportes/dashboard/matrix/global", params={"estado": "otro"}).status_code == 422
 
 
-def test_el_excel_y_el_acta_respetan_el_estado(admin, por_estado, monkeypatch):
-    respuesta = admin.get("/reportes/exportar-excel", params={"estado": "negativo"})
-    assert [f[1] for f in load_workbook(BytesIO(respuesta.content)).active.values][1:] == ["Papa"]
+def hojas_excel(cliente, **filtros):
+    respuesta = cliente.get("/reportes/exportar-excel", params=filtros)
+    assert respuesta.status_code == 200
+    return {h.title: list(h.values) for h in load_workbook(BytesIO(respuesta.content))}
 
+
+def acta(cliente, monkeypatch, **filtros):
     recibido = {}
     monkeypatch.setattr("app.routers.reportes.generar_pdf_entrega", lambda d: recibido.update(d) or b"%PDF")
-    assert admin.post("/reportes/descargar-acta-pdf", json={**ACTA, "estado": "negativo"}).status_code == 200
-    assert [i["description"] for i in recibido["items"]] == ["Papa"]
+    assert cliente.post("/reportes/descargar-acta-pdf", json={**ACTA, **filtros}).status_code == 200
+    return recibido
+
+
+def test_el_excel_y_el_acta_respetan_el_estado(admin, por_estado, monkeypatch):
+    inventario = hojas_excel(admin, estado="negativo")["Inventario"]
+    assert "Estado: En negativo" in inventario[1][0]
+    assert [(f[1], f[6], f[8]) for f in inventario[4:]] == [("Papa", -4, "En negativo")]
+    assert [f["producto"] for f in acta(admin, monkeypatch, estado="negativo")["filas"]] == ["Papa"]
+    assert hojas_excel(admin, search="nada")["Inventario"][4][1] == "Ningún producto coincide con los filtros"
+
+
+def test_reporte_con_empaques_periodos_y_categorias(admin, datos, monkeypatch):
+    enero, febrero = datos.periodo(), datos.periodo("Febrero")
+    jabon, arroz = datos.producto("Jabón", "aseo"), datos.producto("  Arroz  blanco")
+    admin.put(f"/productos/{arroz}", json={
+        "nombre": "=Arroz  blanco", "categoria": "grano", "unidad": "libra", "contenido": 500, "contenido_medida": "g",
+        "empaques": [{"nombre": "arroba", "unidades": 25}], "stock_minimo": 300,
+    })
+    datos.entrada(arroz, enero, 309)
+    datos.salida(arroz, febrero, 50)
+    datos.salida(jabon, febrero, 1.5)
+
+    hojas = hojas_excel(admin)
+    fila_arroz, fila_jabon = hojas["Inventario"][4:]
+    # El nombre es texto aunque empiece por «=»: si fuera una fórmula, no se leería igual
+    assert fila_arroz == (
+        arroz, "=Arroz blanco", "Grano", "libra de 500 g · arroba × 25", 309, 50, 259,
+        "10 arrobas × 25 + 9 libras · 129,5 kg", "Por agotarse",
+    )
+    assert fila_jabon[4:] == (0, 1.5, -1.5, None, "En negativo")
+    assert hojas["Por periodo"][5] == (arroz, "=Arroz blanco", 309, 0, 309, 0, 50, -50, 309, 50, 259)
+
+    # Con un solo periodo es un balance, no lo que falta en bodega
+    hojas = hojas_excel(admin, periodo_id=febrero)
+    assert list(hojas) == ["Inventario"]
+    assert hojas["Inventario"][3][6] == "Balance del periodo"
+    assert hojas["Inventario"][4][7] == "Déficit: 2 arrobas × 25 · 25 kg"
+
+    datos_acta = acta(admin, monkeypatch)
+    assert [f["categoria"] for f in datos_acta["filas"]] == ["Grano", "Aseo"]
+    html = pdf_service.env.get_template("formato_entrega.html").render(**{**ACTA, **datos_acta})
+    assert "10 arrobas × 25 + 9 libras" in html and "129,5 kg" in html
+
+
+def test_si_falla_el_acta_no_se_muestra_el_detalle(admin, monkeypatch):
+    def fallar(_):
+        raise RuntimeError("ruta/interna")
+    monkeypatch.setattr("app.routers.reportes.generar_pdf_entrega", fallar)
+    respuesta = admin.post("/reportes/descargar-acta-pdf", json=ACTA)
+    assert (respuesta.status_code, respuesta.json()["detail"]) == (500, "No se pudo generar el acta")
+
+
+def test_el_acta_lleva_su_propia_tipografia(admin):
+    pdf = admin.post("/reportes/descargar-acta-pdf", json=ACTA).content
+    assert b"Inter" in pdf + contenido_pdf(pdf)
