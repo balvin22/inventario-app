@@ -31,6 +31,21 @@ class DatosActaGlobal(BaseModel):
     categoria: Optional[str] = None
     periodo_id: Optional[int] = None
 
+def totales_por_producto_y_periodo(
+    session: Session,
+    periodo_id: Optional[int] = None,
+    producto_ids: Optional[List[int]] = None
+) -> dict:
+    """Suma las cantidades en una sola consulta: {(producto_id, periodo_id, tipo): total}."""
+    query = select(
+        Movimiento.producto_id, Movimiento.periodo_id, Movimiento.tipo, func.sum(Movimiento.cantidad)
+    ).group_by(Movimiento.producto_id, Movimiento.periodo_id, Movimiento.tipo)
+    if periodo_id:
+        query = query.where(Movimiento.periodo_id == periodo_id)
+    if producto_ids is not None:
+        query = query.where(Movimiento.producto_id.in_(producto_ids))
+    return {(prod, per, tipo): total for prod, per, tipo, total in session.exec(query).all()}
+
 # 1. Endpoint para saber el STOCK ACTUAL de un producto
 @router.get("/inventario-paginado", response_model=Page[StockItem])
 def reporte_inventario_paginado(
@@ -173,6 +188,7 @@ def reporte_matrix_global(
     productos_pagina = session.exec(query_prod.order_by(Producto.id).offset(offset).limit(limit)).all()
     
     # C. Construir la data
+    totales = totales_por_producto_y_periodo(session, periodo_id, [p.id for p in productos_pagina])
     matrix = []
     
     for prod in productos_pagina:
@@ -188,17 +204,8 @@ def reporte_matrix_global(
         g_out = 0
         
         for per in periodos:
-            t_in = session.exec(select(func.sum(Movimiento.cantidad)).where(
-                Movimiento.producto_id == prod.id, 
-                Movimiento.periodo_id == per.id, 
-                Movimiento.tipo == TipoMovimiento.ENTRADA
-            )).one() or 0
-            
-            t_out = session.exec(select(func.sum(Movimiento.cantidad)).where(
-                Movimiento.producto_id == prod.id, 
-                Movimiento.periodo_id == per.id, 
-                Movimiento.tipo == TipoMovimiento.SALIDA
-            )).one() or 0
+            t_in = totales.get((prod.id, per.id, TipoMovimiento.ENTRADA), 0)
+            t_out = totales.get((prod.id, per.id, TipoMovimiento.SALIDA), 0)
             
             fila["periodos"][per.id] = { "entradas": t_in, "salidas": t_out, "balance": t_in - t_out }
             g_in += t_in
@@ -242,8 +249,10 @@ def reporte_matrix_semanal(
         Movimiento.tipo == TipoMovimiento.SALIDA
     )).all()
     
+    productos_por_id = {p.id: p for p in session.exec(select(Producto)).all()}
+    
     for m in movs_periodo_todos:
-        prod = session.get(Producto, m.producto_id)
+        prod = productos_por_id.get(m.producto_id)
         nombre_prod = prod.nombre if prod else 'Desconocido'
         cat_prod = prod.categoria if prod else 'desconocido'
         
@@ -300,6 +309,13 @@ def reporte_matrix_semanal(
         ).distinct()
     ).all()
     
+    movs_por_producto = {p.id: [] for p in productos_pagina}
+    for m in session.exec(select(Movimiento).where(
+        Movimiento.periodo_id == periodo_id,
+        Movimiento.producto_id.in_(list(movs_por_producto))
+    ).order_by(Movimiento.id)).all():
+        movs_por_producto[m.producto_id].append(m)
+    
     for prod in productos_pagina:
         fila = {
             "producto_id": prod.id,
@@ -311,10 +327,7 @@ def reporte_matrix_semanal(
             "terceros": {}
         }
         
-        movs_periodo = session.exec(select(Movimiento).where(
-            Movimiento.producto_id == prod.id,
-            Movimiento.periodo_id == periodo_id
-        )).all()
+        movs_periodo = movs_por_producto[prod.id]
 
         t_in = sum(m.cantidad for m in movs_periodo if m.tipo == TipoMovimiento.ENTRADA)
         t_out = sum(m.cantidad for m in movs_periodo if m.tipo == TipoMovimiento.SALIDA)
@@ -431,6 +444,7 @@ def exportar_inventario_excel(
         
     productos = session.exec(query_prod).all()
     
+    totales = totales_por_producto_y_periodo(session, periodo_id)
     data_para_excel = []
     
     for prod in productos:
@@ -445,17 +459,8 @@ def exportar_inventario_excel(
         g_out = 0
         
         for per in periodos:
-            t_in = session.exec(select(func.sum(Movimiento.cantidad)).where(
-                Movimiento.producto_id == prod.id, 
-                Movimiento.periodo_id == per.id, 
-                Movimiento.tipo == TipoMovimiento.ENTRADA
-            )).one() or 0
-            
-            t_out = session.exec(select(func.sum(Movimiento.cantidad)).where(
-                Movimiento.producto_id == prod.id, 
-                Movimiento.periodo_id == per.id, 
-                Movimiento.tipo == TipoMovimiento.SALIDA
-            )).one() or 0
+            t_in = totales.get((prod.id, per.id, TipoMovimiento.ENTRADA), 0)
+            t_out = totales.get((prod.id, per.id, TipoMovimiento.SALIDA), 0)
             
             balance = t_in - t_out
             g_in += t_in
@@ -532,7 +537,8 @@ def descargar_acta_entrega(
         # ¡AQUÍ ESTÁ LA CLAVE! -> .all() sin .limit() ni .offset()
         todos_productos = session.exec(query_prod.order_by(Producto.nombre)).all()
         
-        # --- B. CALCULAR SALDOS (Bucle masivo) ---
+        # --- B. CALCULAR SALDOS ---
+        totales = totales_por_producto_y_periodo(session, datos.periodo_id)
         items_para_pdf = []
         
         for prod in todos_productos:
@@ -541,19 +547,8 @@ def descargar_acta_entrega(
             
             # Sumamos movimientos de los periodos seleccionados
             for per in periodos:
-                # OPTIMIZACIÓN: Podríamos hacer una sola query grande antes, 
-                # pero para mantener consistencia usamos la lógica existente.
-                t_in = session.exec(select(func.sum(Movimiento.cantidad)).where(
-                    Movimiento.producto_id == prod.id, 
-                    Movimiento.periodo_id == per.id, 
-                    Movimiento.tipo == TipoMovimiento.ENTRADA
-                )).one() or 0
-                
-                t_out = session.exec(select(func.sum(Movimiento.cantidad)).where(
-                    Movimiento.producto_id == prod.id, 
-                    Movimiento.periodo_id == per.id, 
-                    Movimiento.tipo == TipoMovimiento.SALIDA
-                )).one() or 0
+                t_in = totales.get((prod.id, per.id, TipoMovimiento.ENTRADA), 0)
+                t_out = totales.get((prod.id, per.id, TipoMovimiento.SALIDA), 0)
                 
                 g_in += t_in
                 g_out += t_out

@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlmodel import Session, select
+from sqlmodel import Session, select, update
 from app.core.auth import requiere_admin
 from app.db.session import get_session
-from app.models.inventory import Ruta
+from app.models.inventory import Movimiento, Ruta
 from app.schemas.inventory import RutaCreate, RutaRead
 
 router = APIRouter(prefix="/rutas", tags=["Catálogo de Rutas"])
@@ -37,6 +37,10 @@ def actualizar_ruta(ruta_id: int, ruta_data: RutaCreate, session: Session = Depe
     duplicada = session.exec(select(Ruta).where(Ruta.nombre == ruta_data.nombre, Ruta.id != ruta_id)).first()
     if duplicada:
         raise HTTPException(status_code=409, detail="Ya existe una ruta con ese nombre (activa o eliminada)")
+
+    # Los movimientos guardan el nombre de la ruta: se actualizan para conservar su historial
+    if ruta_data.nombre != db_ruta.nombre:
+        session.exec(update(Movimiento).where(Movimiento.ruta_nombre == db_ruta.nombre).values(ruta_nombre=ruta_data.nombre))
 
     data = ruta_data.model_dump(exclude_unset=True)
     for key, value in data.items():

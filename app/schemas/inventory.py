@@ -113,12 +113,21 @@ class SemanaRead(SemanaCreate):
     id: int
 
 # --- PRODUCTOS ---
-class ProductoCreate(SQLModel):
+class ProductoBase(SQLModel):
     nombre: str
     categoria: CategoriaProducto
     descripcion: Optional[str] = None
 
-class ProductoRead(ProductoCreate):
+class ProductoCreate(ProductoBase):
+    @field_validator("nombre")
+    @classmethod
+    def validar_nombre(cls, v):
+        v = v.strip()
+        if not v:
+            raise ValueError("El nombre es obligatorio")
+        return v
+
+class ProductoRead(ProductoBase):
     id: int
 
 # --- RUTAS ---

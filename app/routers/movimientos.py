@@ -10,6 +10,9 @@ import math
 
 router = APIRouter(prefix="/movimientos", tags=["Movimientos"])
 
+# Sus entradas se registran por semana (el GRANO entra una vez por periodo)
+CATEGORIAS_CON_SEMANA = (CategoriaProducto.GALERIA, CategoriaProducto.ASEO)
+
 def validar_periodo_y_semana(session: Session, periodo_id: int, semana_id: Optional[int]) -> None:
     if not session.get(Periodo, periodo_id):
         raise HTTPException(status_code=404, detail="Periodo no encontrado")
@@ -39,9 +42,9 @@ def registrar_movimiento(
             raise HTTPException(status_code=400, detail="El GRANO solo puede tener una entrada por periodo.")
         movimiento.semana_id = None
 
-    elif producto.categoria == CategoriaProducto.GALERIA and movimiento.tipo == TipoMovimiento.ENTRADA:
+    elif producto.categoria in CATEGORIAS_CON_SEMANA and movimiento.tipo == TipoMovimiento.ENTRADA:
         if not movimiento.semana_id:
-            raise HTTPException(status_code=400, detail="Las entradas de GALERIA requieren semana.")
+            raise HTTPException(status_code=400, detail=f"Las entradas de {producto.categoria.name} requieren semana.")
 
     if movimiento.tipo == TipoMovimiento.SALIDA:
         if not movimiento.destino_tipo:
@@ -136,9 +139,9 @@ def actualizar_movimiento(
             raise HTTPException(status_code=400, detail="Ya existe otra entrada de GRANO en este periodo.")
         db_movimiento.semana_id = None
 
-    if producto.categoria == CategoriaProducto.GALERIA and db_movimiento.tipo == TipoMovimiento.ENTRADA:
+    if producto.categoria in CATEGORIAS_CON_SEMANA and db_movimiento.tipo == TipoMovimiento.ENTRADA:
         if not db_movimiento.semana_id:
-            raise HTTPException(status_code=400, detail="Falta semana para GALERIA.")
+            raise HTTPException(status_code=400, detail=f"Falta semana para {producto.categoria.name}.")
 
     if db_movimiento.tipo == TipoMovimiento.SALIDA:
         if not db_movimiento.destino_tipo:
