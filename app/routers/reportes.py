@@ -4,12 +4,10 @@ from sqlmodel import Session, select, func
 from app.core.auth import ahora_utc
 from app.core.config import settings
 from app.db.session import get_session
-from openpyxl.utils import get_column_letter
 from typing import Literal, Optional, List
 from pydantic import BaseModel
-import pandas as pd
+import logging
 import math
-from io import BytesIO
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from fastapi.responses import StreamingResponse
@@ -17,9 +15,11 @@ from app.core.pagination import Page
 from app.schemas.inventory import StockItem
 from app.models.inventory import Movimiento, TipoMovimiento, Producto, Periodo, Semana, TipoDestino
 
-# --- IMPORTANTE: Importamos el servicio que creamos para generar el PDF ---
-# Si aún no has creado el archivo en app/services/pdf_service.py, esto dará error.
+from app.core.unidades import equivalencia, presentacion as presentacion_escrita, redondear
+from app.services.excel_service import generar_excel_inventario
 from app.services.pdf_service import generar_pdf_entrega
+
+logger = logging.getLogger("uvicorn.error")
 
 router = APIRouter(prefix="/reportes", tags=["Reportes e Indicadores"])
 
@@ -499,6 +499,64 @@ def reporte_consumo_ruta(
         "detalle": reporte
     }
     
+CATEGORIAS = {"grano": "Grano", "galeria": "Galería", "aseo": "Aseo"}
+ESTADOS = {"disponible": "Con existencias", "bajo": "Por agotarse", "agotado": "En cero", "negativo": "En negativo"}
+
+def estado_de(saldo: float, minimo: Optional[float]) -> str:
+    """El mismo criterio que condicion_estado."""
+    if saldo > 0.0001:
+        return ESTADOS["bajo" if minimo and saldo <= minimo else "disponible"]
+    return ESTADOS["negativo" if saldo < -0.0001 else "agotado"]
+
+def describir_saldo(saldo: float, prod: Producto, si_es_negativo: str) -> str:
+    texto = equivalencia(saldo, prod)
+    return f"{si_es_negativo} {texto}" if texto and saldo < 0 else texto
+
+def preparar_reporte(session: Session, search: Optional[str], categoria: Optional[str], periodo_id: Optional[int], estado: Optional[EstadoStock]) -> dict:
+    """Lo que muestran el Excel y el acta: todos los productos que cumplen los filtros, sin paginar."""
+    query_periodos = select(Periodo).order_by(Periodo.fecha_inicio, Periodo.id)
+    if periodo_id:
+        query_periodos = query_periodos.where(Periodo.id == periodo_id)
+    periodos = [{"id": p.id, "nombre": p.nombre.strip()} for p in session.exec(query_periodos).all()]
+    query, _ = consulta_productos(search, categoria, periodo_id, estado)
+    totales = totales_por_producto_y_periodo(session, periodo_id)
+
+    filas = []
+    for prod in session.exec(query).all():
+        por_periodo = {
+            p["id"]: tuple(redondear(totales.get((prod.id, p["id"], tipo), 0)) for tipo in (TipoMovimiento.ENTRADA, TipoMovimiento.SALIDA))
+            for p in periodos
+        }
+        entradas = redondear(sum(e for e, _ in por_periodo.values()))
+        salidas = redondear(sum(s for _, s in por_periodo.values()))
+        saldo = redondear(entradas - salidas)
+        filas.append({
+            "ref": prod.id,
+            "producto": " ".join(prod.nombre.split()),
+            "categoria": CATEGORIAS[prod.categoria.value],
+            "presentacion": presentacion_escrita(prod),
+            "entradas": entradas, "salidas": salidas, "saldo": saldo,
+            "periodos": por_periodo,
+            "balances": {p: redondear(e - s) for p, (e, s) in por_periodo.items()},
+            # Dentro de un solo periodo no es lo que falta en bodega: también cuenta lo que venía de antes
+            "equivale": describir_saldo(saldo, prod, "Déficit:" if periodo_id else "Faltan"),
+            "estado": estado_de(saldo, None if periodo_id else prod.stock_minimo),
+        })
+    orden = list(CATEGORIAS.values())
+    filas.sort(key=lambda f: (orden.index(f["categoria"]), f["producto"].lower()))
+
+    alcance = [("Periodo", periodos[0]["nombre"] if periodo_id and periodos else "Todos")]
+    if categoria and categoria != "all":
+        alcance.append(("Categoría", CATEGORIAS.get(categoria, categoria)))
+    if estado:
+        alcance.append(("Estado", ESTADOS[estado]))
+    if search:
+        alcance.append(("Búsqueda", search))
+    return {
+        "filas": filas, "periodos": periodos, "alcance": alcance, "fecha": ahora_local().strftime("%d/%m/%Y"),
+        "etiqueta_saldo": "Balance del periodo" if periodo_id else "Existencias",
+    }
+
 @router.get("/exportar-excel")
 def exportar_inventario_excel(
     session: Session = Depends(get_session),
@@ -507,147 +565,29 @@ def exportar_inventario_excel(
     periodo_id: Optional[int] = None,
     estado: Optional[EstadoStock] = None
 ):
-    # 1. Obtener Periodos
-    query_periodos = select(Periodo).order_by(Periodo.fecha_inicio)
-    if periodo_id:
-        query_periodos = query_periodos.where(Periodo.id == periodo_id)
-    periodos = session.exec(query_periodos).all()
-
-    # 2. Obtener Productos
-    query_prod, _ = consulta_productos(search, categoria, periodo_id, estado)
-    productos = session.exec(query_prod.order_by(Producto.id)).all()
-    
-    totales = totales_por_producto_y_periodo(session, periodo_id)
-    data_para_excel = []
-    
-    for prod in productos:
-        fila = {
-            "ID": prod.id,
-            "Producto": prod.nombre,
-            "Categoría": prod.categoria.capitalize(),
-        }
-        
-        balance_global = 0
-        g_in = 0
-        g_out = 0
-        
-        for per in periodos:
-            t_in = totales.get((prod.id, per.id, TipoMovimiento.ENTRADA), 0)
-            t_out = totales.get((prod.id, per.id, TipoMovimiento.SALIDA), 0)
-            
-            balance = t_in - t_out
-            g_in += t_in
-            g_out += t_out
-            balance_global += balance
-            
-            fila[f"{per.nombre} (Ent)"] = t_in
-            fila[f"{per.nombre} (Sal)"] = t_out
-            fila[f"{per.nombre} (Balance)"] = balance
-
-        fila["Total Entradas"] = g_in
-        fila["Total Salidas"] = g_out
-        fila["Balance Total"] = balance_global
-        
-        data_para_excel.append(fila)
-
-    # 3. Generar Excel
-    df = pd.DataFrame(data_para_excel)
-    output = BytesIO()
-    
-    if df.empty:
-        df = pd.DataFrame(columns=["ID", "Producto", "Mensaje"])
-        df.loc[0] = ["-", "-", "No se encontraron datos con los filtros aplicados"]
-
-    with pd.ExcelWriter(output, engine='openpyxl') as writer:
-        df.to_excel(writer, index=False, sheet_name='Inventario Filtrado')
-        
-        worksheet = writer.sheets['Inventario Filtrado']
-        
-        for idx, col in enumerate(df.columns):
-            max_len = 0
-            if not df.empty:
-                series_len = df[col].astype(str).map(len).max()
-                if pd.isna(series_len): series_len = 0
-                max_len = max(series_len, len(str(col))) + 2
-            else:
-                max_len = len(str(col)) + 5
-            
-            final_width = min(max_len, 50) 
-            col_letter = get_column_letter(idx + 1) 
-            worksheet.column_dimensions[col_letter].width = final_width
-
-    output.seek(0)
-
-    headers = {
-        'Content-Disposition': 'attachment; filename="Reporte_Inventario.xlsx"'
-    }
-    return StreamingResponse(output, headers=headers, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    reporte = preparar_reporte(session, search, categoria, periodo_id, estado)
+    alcance = [("Fecha", reporte["fecha"]), *reporte["alcance"], ("Productos", len(reporte["filas"]))]
+    return StreamingResponse(
+        generar_excel_inventario(reporte["filas"], reporte["periodos"], alcance, reporte["etiqueta_saldo"]),
+        headers={"Content-Disposition": 'attachment; filename="Reporte_Inventario.xlsx"'},
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
 
 @router.post("/descargar-acta-pdf")
 def descargar_acta_entrega(
     datos: DatosActaGlobal,
     session: Session = Depends(get_session)
 ):
-    """
-    Recibe filtros, recalcula todo el inventario (SIN paginación) y genera el PDF.
-    """
+    """Acta con todos los productos que cumplen los filtros, para firmar."""
+    reporte = preparar_reporte(session, datos.search, datos.categoria, datos.periodo_id, datos.estado)
     try:
-        # --- A. LÓGICA DE BÚSQUEDA (Copia de Matrix Global pero SIN LIMIT/OFFSET) ---
-        
-        # 1. Obtener Periodos
-        query_periodos = select(Periodo).order_by(Periodo.fecha_inicio)
-        if datos.periodo_id and datos.periodo_id != 0: # Asumiendo que 0 o None es 'todos'
-            query_periodos = query_periodos.where(Periodo.id == datos.periodo_id)
-        periodos = session.exec(query_periodos).all()
-        
-        # 2. Obtener TODOS los Productos filtrados
-        query_prod, _ = consulta_productos(datos.search, datos.categoria, datos.periodo_id, datos.estado)
-            
-        # ¡AQUÍ ESTÁ LA CLAVE! -> .all() sin .limit() ni .offset()
-        todos_productos = session.exec(query_prod.order_by(Producto.nombre)).all()
-        
-        # --- B. CALCULAR SALDOS ---
-        totales = totales_por_producto_y_periodo(session, datos.periodo_id)
-        items_para_pdf = []
-        
-        for prod in todos_productos:
-            g_in = 0
-            g_out = 0
-            
-            # Sumamos movimientos de los periodos seleccionados
-            for per in periodos:
-                t_in = totales.get((prod.id, per.id, TipoMovimiento.ENTRADA), 0)
-                t_out = totales.get((prod.id, per.id, TipoMovimiento.SALIDA), 0)
-                
-                g_in += t_in
-                g_out += t_out
-
-            balance = g_in - g_out
-            
-            # Agregamos a la lista solo si quieres mostrar todo, 
-            # o podrías filtrar los que tienen movimiento (opcional)
-            items_para_pdf.append({
-                "ref": str(prod.id),
-                "description": prod.nombre,
-                "quantity": balance,
-                "status": f"Ent: {g_in} | Sal: {g_out}"
-            })
-
-        # --- C. PREPARAR DATOS PARA JINJA ---
-        data_dict = datos.model_dump()
-        data_dict["items"] = items_para_pdf # Inyectamos la lista calculada
-        data_dict["date"] = ahora_local().strftime("%d/%m/%Y")
-        
-        # --- D. GENERAR PDF ---
-        pdf_bytes = generar_pdf_entrega(data_dict)
-        
-        return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
-            headers={
-                "Content-Disposition": f'attachment; filename="Acta_Global_{datos.folio_id}.pdf"'
-            }
-        )
-    except Exception as e:
-        print(f"Error generando PDF: {e}")
-        raise HTTPException(status_code=500, detail=f"Error interno: {str(e)}")
+        pdf_bytes = generar_pdf_entrega({**datos.model_dump(), **reporte})
+    except Exception:
+        # El detalle queda en los registros del servidor; a la persona no le sirve
+        logger.exception("No se pudo generar el acta")
+        raise HTTPException(status_code=500, detail="No se pudo generar el acta")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="Acta_Global_{datos.folio_id}.pdf"'}
+    )

@@ -2,159 +2,111 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <title>Acta de Entrega de Cantidades</title>
+    <title>Acta de entrega y recepción {{ folio_id }}</title>
+    <meta name="author" content="InventarioApp">
     <style>
-        body {
-            font-family: 'Arial', sans-serif;
-            margin: 0;
-            padding: 40px;
-            color: #333;
-            max-width: 800px;
-            margin: auto;
+        @page {
+            size: Letter;
+            margin: 16mm 15mm 18mm;
+            @bottom-left { content: "Folio " string(folio); font: 400 7.5pt Inter; color: #78716c; }
+            @bottom-right { content: "Página " counter(page) " de " counter(pages); font: 400 7.5pt Inter; color: #78716c; }
         }
-        .header {
-            text-align: center;
-            border-bottom: 2px solid #333;
-            padding-bottom: 20px;
-            margin-bottom: 30px;
-        }
-        h1 {
-            margin: 0;
-            font-size: 24px;
-            text-transform: uppercase;
-        }
-        .meta-info {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 20px;
-            font-size: 14px;
-        }
-        .section-title {
-            background-color: #f0f0f0;
-            padding: 5px 10px;
-            font-weight: bold;
-            border: 1px solid #ccc;
-            margin-top: 20px;
-        }
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 10px;
-            font-size: 12px;
-        }
-        th, td {
-            border: 1px solid #000;
-            padding: 8px;
-            text-align: left;
-        }
-        th {
-            background-color: #e6e6e6;
-            text-align: center;
-        }
-        td.center {
-            text-align: center;
-        }
-        .signatures {
-            margin-top: 60px;
-            display: flex;
-            justify-content: space-between;
-        }
-        .sig-block {
-            width: 45%;
-            border-top: 1px solid #000;
-            padding-top: 10px;
-            text-align: center;
-            font-size: 14px;
-        }
-        /* Estilos para impresión */
-        @media print {
-            body { padding: 0; }
-            .section-title { background-color: #ddd !important; -webkit-print-color-adjust: exact; }
-            th { background-color: #ccc !important; -webkit-print-color-adjust: exact; }
-        }
+        * { box-sizing: border-box; }
+        body { margin: 0; font: 400 9pt/1.4 Inter, sans-serif; color: #1c1917; font-variant-numeric: tabular-nums; }
+        h1 { margin: 0; font-size: 16pt; white-space: nowrap; line-height: 1.2; font-weight: 700; letter-spacing: -0.02em; }
+        h2 { margin: 5.5mm 0 2mm; font-size: 10.5pt; font-weight: 700; color: #14564f; break-after: avoid; }
+        .portada { display: flex; align-items: center; background: #0f3532; color: #fff; border-radius: 3mm; padding: 5mm 6mm; }
+        .portada svg { width: 13mm; height: 13mm; margin-right: 5mm; }
+        .portada p { margin: 1mm 0 0; color: #aed7d0; }
+        .portada .folio { margin-left: auto; text-align: right; font-size: 8pt; color: #aed7d0; }
+        .portada .folio b { string-set: folio content(); display: block; font-size: 10pt; font-weight: 600; color: #fff; }
+
+        .etiqueta { display: block; font-size: 7.5pt; color: #78716c; }
+        .datos { width: 100%; margin-top: 5mm; border-collapse: collapse; }
+        .datos td { padding: 0 4mm 0 0; vertical-align: top; font-weight: 600; }
+        .datos .entero { white-space: nowrap; }
+        .personas { display: flex; gap: 4mm; }
+        .personas > div { flex: 1; border: 0.3mm solid #e7e5e4; border-radius: 2mm; padding: 3mm 4mm; }
+        .personas b { font-size: 10pt; font-weight: 600; }
+
+        .detalle { width: 100%; border-collapse: collapse; }
+        .detalle th { padding: 2mm; text-align: left; font-size: 8pt; font-weight: 600; color: #14564f; background: #d5ebe7; }
+        .detalle td { padding: 1.5mm 2mm; vertical-align: top; border-bottom: 0.2mm solid #e7e5e4; }
+        .detalle tr { break-inside: avoid; }
+        .detalle .categoria td { padding-top: 3mm; font-weight: 700; color: #14564f; border-bottom: 0.3mm solid #7dbcb3; break-after: avoid; }
+        .detalle .n { text-align: right; white-space: nowrap; }
+        .detalle .equivale { white-space: nowrap; padding-left: 4mm; }
+        .detalle .ref { width: 9mm; color: #78716c; }
+        .detalle .saldo { font-weight: 700; }
+        .detalle small { display: block; font-size: 7.5pt; color: #78716c; }
+        .detalle .negativo, .detalle .negativo small { color: #b91c1c; }
+
+        .cierre { break-inside: avoid; }
+        .observaciones { border: 0.3mm solid #e7e5e4; border-radius: 2mm; padding: 1mm 4mm 5mm; }
+        .observaciones div { height: 7mm; border-bottom: 0.2mm solid #d6d3d1; }
+        .firmas { display: flex; gap: 14mm; margin-top: 20mm; }
+        .firmas > div { flex: 1; border-top: 0.35mm solid #1c1917; padding-top: 2mm; }
+        .firmas b { font-weight: 600; }
+        .firmas p { margin: 4mm 0 0; }
+        .nota { margin: 6mm 0 0; font-size: 7.5pt; color: #78716c; }
     </style>
 </head>
 <body>
+    <header class="portada">
+        <svg viewBox="6 6 20 20"><path d="M7 11.5 16 7l9 4.5v9L16 25l-9-4.5z" fill="#f2a541"/><path d="m7 11.5 9 4.5v9l-9-4.5z" fill="#d9822b"/><path d="m16 16 9-4.5L16 7l-9 4.5z" fill="#ffd08a"/></svg>
+        <div>
+            <h1>Acta de entrega y recepción</h1>
+            <p>Control de entrada y salida de alimentos</p>
+        </div>
+        <div class="folio">Folio<b>{{ folio_id }}</b></div>
+    </header>
 
-    <div class="header">
-        <h1>Acta de Entrega y Recepción</h1>
-        <p>Control de Entrada y Salida de Alimentos</p>
-    </div>
-
-    <div class="meta-info">
-        <div><strong>Fecha:</strong> {{ date }}</div>
-        <div><strong>Folio:</strong> {{ folio_id }}</div>
-    </div>
-    <div class="meta-info">
-        <div><strong>Periodo:</strong> {{ project_name }}</div>
-    </div>
-
-    <div class="section-title">1. INFORMACIÓN DE RESPONSABLES</div>
-    <table>
+    <table class="datos">
         <tr>
-            <th width="50%">ENTREGA (Quien suministra)</th>
-            <th width="50%">RECIBE (Quien valida)</th>
-        </tr>
-        <tr>
-            <td height="50">
-                <strong>Nombre:</strong> {{ responsable_entrega_nombre }}<br><br>
-                <strong>Cargo:</strong> {{ responsable_entrega_cargo }}
-            </td>
-            <td>
-                <strong>Nombre:</strong> {{ responsable_recibe_nombre }}<br><br>
-                <strong>Cargo:</strong> {{ responsable_recibe_cargo }}
-            </td>
+            <td><span class="etiqueta">Fecha</span>{{ fecha }}</td>
+            <td><span class="etiqueta">Proyecto</span>{{ project_name }}</td>
+            {% for nombre, valor in alcance %}<td{% if nombre != "Búsqueda" %} class="entero"{% endif %}><span class="etiqueta">{{ nombre }}</span>{{ valor }}</td>
+            {% endfor %}
+            <td><span class="etiqueta">Productos</span>{{ filas | length }}</td>
         </tr>
     </table>
 
-    <div class="section-title">2. DETALLE DE CANTIDADES</div>
-    <table>
+    <h2>Responsables</h2>
+    <div class="personas">
+        <div><span class="etiqueta">Entrega</span><b>{{ responsable_entrega_nombre }}</b><br>{{ responsable_entrega_cargo }}</div>
+        <div><span class="etiqueta">Recibe</span><b>{{ responsable_recibe_nombre }}</b><br>{{ responsable_recibe_cargo }}</div>
+    </div>
+
+    <h2>Detalle de cantidades</h2>
+    <table class="detalle">
         <thead>
-            <tr>
-                <th width="10%">Cód/Ref</th>
-                <th width="35%">Descripción del Elemento</th>
-                <th width="15%">Cantidad Total</th>
-                <th width="40%">Observación / Desglose</th>
-            </tr>
+            <tr><th>Ref.</th><th>Producto</th><th class="n">Entradas</th><th class="n">Salidas</th><th class="n">{{ etiqueta_saldo }}</th><th class="equivale">Equivale a</th></tr>
         </thead>
         <tbody>
-            {% for item in items %}
+            {% for f in filas %}
+            {% if loop.changed(f.categoria) %}<tr class="categoria"><td colspan="6">{{ f.categoria }}</td></tr>{% endif %}
             <tr>
-                <td class="center">{{ item['ref'] }}</td>
-                <td>{{ item['description'] }}</td>
-                <td class="center"><strong>{{ item['quantity'] }}</strong></td>
-                <td>{{ item['status'] }}</td>
+                <td class="ref">{{ f.ref }}</td>
+                <td>{{ f.producto }}{% if f.presentacion %}<small>{{ f.presentacion }}</small>{% endif %}</td>
+                <td class="n">{{ f.entradas | numero }}</td>
+                <td class="n">{{ f.salidas | numero }}</td>
+                <td class="n saldo {{ 'negativo' if f.saldo < 0 }}">{{ f.saldo | numero }}</td>
+                <td class="equivale {{ 'negativo' if f.saldo < 0 }}">{% for parte in f.equivale.split(' · ') %}{% if loop.first %}{{ parte }}{% else %}<small>{{ parte }}</small>{% endif %}{% endfor %}</td>
             </tr>
+            {% else %}
+            <tr><td colspan="6">Ningún producto coincide con los filtros.</td></tr>
             {% endfor %}
-            
-            {% if not items %}
-            <tr>
-                <td colspan="4" class="center">No hay ítems registrados en esta entrega.</td>
-            </tr>
-            {% endif %}
         </tbody>
     </table>
 
-    <div class="section-title">3. OBSERVACIONES GENERALES</div>
-    <div style="border: 1px solid #000; height: 60px; padding: 10px; margin-top: 5px; font-size: 12px;">
+    <div class="cierre">
+        <h2>Observaciones</h2>
+        <div class="observaciones"><div></div><div></div></div>
+        <div class="firmas">
+            <div><b>{{ responsable_entrega_nombre }}</b><br>Firma de quien entrega<p>C.C.</p></div>
+            <div><b>{{ responsable_recibe_nombre }}</b><br>Firma de quien recibe<p>C.C.</p></div>
         </div>
-
-    <div class="signatures">
-        <div class="sig-block">
-            <strong>FIRMA DE QUIEN ENTREGA</strong>
-            <br><br><br>
-            C.C. _______________________
-        </div>
-        <div class="sig-block">
-            <strong>FIRMA DE QUIEN RECIBE</strong>
-            <br><br><br>
-            C.C. _______________________
-        </div>
+        <p class="nota">Este documento certifica la veracidad de las cantidades físicas reportadas por el sistema con folio {{ folio_id }}.</p>
     </div>
-
-    <p style="font-size: 10px; text-align: center; margin-top: 40px;">
-        Este documento certifica la veracidad de las cantidades físicas reportadas por el sistema con Folio #{{ folio_id }}.
-    </p>
-
 </body>
 </html>

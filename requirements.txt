@@ -13,10 +13,8 @@ h11==0.16.0
 idna==3.22
 jinja2==3.1.6
 markupsafe==3.0.4
-numpy==2.4.1
 openpyxl==3.1.5
 opentelemetry-api==1.46.2
-pandas==2.3.3
 pillow==13.0.0
 psycopg2-binary==2.9.11
 pycparser==3.12
@@ -25,10 +23,7 @@ pydantic-core==2.41.5
 pydantic-settings==2.16.4
 pydyf==0.13.0
 pyphen==0.19.0
-python-dateutil==2.9.0.post0
 python-dotenv==1.2.5
-pytz==2025.2
-six==1.17.0
 sqlalchemy==2.0.45
 sqlmodel==0.0.31
 starlette==1.11.2
