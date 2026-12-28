@@ -81,6 +81,9 @@ def actualizar_producto(producto_id: int, datos_nuevos: ProductoCreate, session:
     
     # Actualizamos solo los campos que nos envían
     producto_data = datos_nuevos.model_dump(exclude_unset=True)
+    # Los espacios sobrantes de un nombre antiguo no se corrigen al editar otra cosa
+    if producto_data["nombre"] == db_producto.nombre.strip():
+        del producto_data["nombre"]
     for key, value in producto_data.items():
         setattr(db_producto, key, value)
         

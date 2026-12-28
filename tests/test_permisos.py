@@ -8,6 +8,7 @@ PUBLICAS = {("GET", "/"), ("POST", "/auth/login")}
 
 # Toda ruta nueva exige sesión; si además es solo para administradores, se agrega aquí
 SOLO_ADMIN = {
+    ("GET", "/historial/"),
     ("DELETE", "/movimientos/{movimiento_id}"),
     ("POST", "/productos/"), ("PUT", "/productos/{producto_id}"), ("DELETE", "/productos/{producto_id}"),
     ("POST", "/periodos/"), ("PUT", "/periodos/{id}"), ("DELETE", "/periodos/{id}"),

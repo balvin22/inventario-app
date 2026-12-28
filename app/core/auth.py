@@ -22,6 +22,7 @@ def get_sesion_actual(
             select(Sesion).where(Sesion.token_hash == hash_token(credenciales.credentials))
         ).first()
         if sesion and sesion.expira > ahora_utc() and sesion.usuario.activo:
+            session.info["usuario_id"] = sesion.usuario_id # Autor de los cambios en el historial
             return sesion
     raise HTTPException(
         status_code=401,

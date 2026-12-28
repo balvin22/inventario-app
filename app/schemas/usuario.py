@@ -34,6 +34,10 @@ class UsuarioUpdate(BaseModel):
             raise ValueError("Este campo no puede ser nulo")
         return v
 
+class CambioPassword(BaseModel):
+    actual: Annotated[str, Field(max_length=128)]
+    nueva: Password
+
 class UsuarioRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

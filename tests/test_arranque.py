@@ -20,6 +20,10 @@ def test_actualiza_una_base_anterior_sin_perder_datos(base_vacia):
         ))
         conexion.execute(text("INSERT INTO movimiento VALUES (1, '2026-01-01 10:00:00', 7, 1)"))
 
+        conexion.execute(text("ALTER TABLE producto DROP COLUMN unidad"))
+        conexion.execute(text("ALTER TABLE producto DROP COLUMN stock_minimo"))
+        conexion.execute(text("INSERT INTO producto (id, nombre, categoria) VALUES (1, 'Arroz ', 'GRANO')"))
+
     for _ in range(2):  # la segunda vez no debe cambiar nada
         with TestClient(app):
             pass
@@ -27,6 +31,7 @@ def test_actualiza_una_base_anterior_sin_perder_datos(base_vacia):
     assert "usuario_id" in {c["name"] for c in inspect(base_vacia).get_columns("movimiento")}
     with base_vacia.connect() as conexion:
         assert conexion.execute(text("SELECT cantidad, usuario_id FROM movimiento")).one() == (7, None)
+        assert conexion.execute(text("SELECT nombre, unidad, stock_minimo FROM producto")).one() == ("Arroz ", None, None)
         assert conexion.execute(text("SELECT count(*) FROM usuario")).scalar() == 1
 
 
