@@ -2,7 +2,7 @@ import random
 from datetime import datetime, timedelta
 from sqlmodel import Session, select, delete
 from faker import Faker
-from app.db.session import engine 
+from app.db.session import create_db_and_tables, engine
 from app.models.inventory import (
     Producto, CategoriaProducto, 
     Periodo, Semana, Ruta, 
@@ -186,6 +186,7 @@ def main():
     print("      SEEDER DE BASE DE DATOS INVENTARIO  ")
     print("==========================================")
     
+    create_db_and_tables()
     borrar = input("¿Quieres BORRAR todos los datos existentes antes? (s/n): ")
     
     with Session(engine) as session:

@@ -17,7 +17,26 @@ class TipoDestino(str, Enum):
     RUTA = "ruta"
     TERCERO = "tercero"
 
+class Rol(str, Enum):
+    ADMIN = "admin"
+    OPERADOR = "operador"
+
 # --- TABLAS (MODELOS) ---
+
+class Usuario(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    usuario: str = Field(index=True, unique=True)
+    nombre: str
+    password_hash: str
+    rol: Rol = Rol.OPERADOR
+    activo: bool = True
+
+class Sesion(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    token_hash: str = Field(index=True, unique=True)
+    usuario_id: int = Field(foreign_key="usuario.id", index=True)
+    expira: datetime
+    usuario: Usuario = Relationship()
 
 class Periodo(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -52,10 +71,18 @@ class Movimiento(SQLModel, table=True):
     periodo_id: int = Field(foreign_key="periodo.id")
     semana_id: Optional[int] = Field(default=None, foreign_key="semana.id")
     
+    # Quién lo registró (vacío en los movimientos anteriores a la autenticación)
+    usuario_id: Optional[int] = Field(default=None, foreign_key="usuario.id")
+    usuario: Optional[Usuario] = Relationship()
+
     # Salidas
     destino_tipo: Optional[TipoDestino] = None
     ruta_nombre: Optional[str] = None
     nota_terceros: Optional[str] = None
+
+    @property
+    def usuario_nombre(self) -> Optional[str]:
+        return self.usuario.nombre if self.usuario else None
 
 class Ruta(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)

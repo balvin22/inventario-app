@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select, func
+from app.core.auth import requiere_admin
 from app.db.session import get_session
 from app.core.pagination import paginate, Page, PaginationParams
 from typing import Optional
-from app.models.inventory import Producto, CategoriaProducto
+from app.models.inventory import Movimiento, Producto, CategoriaProducto, TipoMovimiento
 from app.schemas.inventory import ProductoCreate, ProductoRead
 
 router = APIRouter(prefix="/productos", tags=["Productos"])
@@ -45,8 +46,26 @@ def obtener_estadisticas(session: Session = Depends(get_session)):
         "aseo": aseo
     }
 
+@router.get("/{producto_id}/stock")
+def obtener_stock(
+    producto_id: int,
+    excluir_movimiento_id: Optional[int] = None,
+    session: Session = Depends(get_session)
+):
+    """Stock de todos los periodos. Al editar, se excluye el propio movimiento para no contarlo dos veces."""
+    if not session.get(Producto, producto_id):
+        raise HTTPException(status_code=404, detail="Producto no encontrado")
+
+    query = select(Movimiento.tipo, func.sum(Movimiento.cantidad)).where(Movimiento.producto_id == producto_id)
+    if excluir_movimiento_id is not None:
+        query = query.where(Movimiento.id != excluir_movimiento_id)
+    totales = dict(session.exec(query.group_by(Movimiento.tipo)).all())
+    stock = totales.get(TipoMovimiento.ENTRADA, 0) - totales.get(TipoMovimiento.SALIDA, 0)
+    # Se redondea para no arrastrar imprecisiones de los decimales
+    return {"producto_id": producto_id, "stock_actual": round(stock, 4)}
+
 # 2. CREAR (POST)
-@router.post("/", response_model=ProductoRead)
+@router.post("/", response_model=ProductoRead, dependencies=[Depends(requiere_admin)])
 def crear_producto(producto: ProductoCreate, session: Session = Depends(get_session)):
     db_producto = Producto.model_validate(producto)
     session.add(db_producto)
@@ -55,7 +74,7 @@ def crear_producto(producto: ProductoCreate, session: Session = Depends(get_sess
     return db_producto
 
 # 3. ACTUALIZAR (PUT) - NUEVO
-@router.put("/{producto_id}", response_model=ProductoRead)
+@router.put("/{producto_id}", response_model=ProductoRead, dependencies=[Depends(requiere_admin)])
 def actualizar_producto(producto_id: int, datos_nuevos: ProductoCreate, session: Session = Depends(get_session)):
     db_producto = session.get(Producto, producto_id)
     if not db_producto:
@@ -72,12 +91,15 @@ def actualizar_producto(producto_id: int, datos_nuevos: ProductoCreate, session:
     return db_producto
 
 # 4. ELIMINAR (DELETE) - NUEVO
-@router.delete("/{producto_id}")
+@router.delete("/{producto_id}", dependencies=[Depends(requiere_admin)])
 def eliminar_producto(producto_id: int, session: Session = Depends(get_session)):
     db_producto = session.get(Producto, producto_id)
     if not db_producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
     
+    if session.exec(select(Movimiento.id).where(Movimiento.producto_id == producto_id)).first():
+        raise HTTPException(status_code=409, detail="No se puede eliminar: el producto tiene movimientos registrados")
+
     session.delete(db_producto)
     session.commit()
     return {"mensaje": "Producto eliminado correctamente"}
