@@ -36,7 +36,7 @@ class DatosActaGlobal(BaseModel):
 def reporte_inventario_paginado(
     session: Session = Depends(get_session),
     page: int = Query(1, ge=1),
-    limit: int = Query(20, le=100),
+    limit: int = Query(20, ge=1, le=100),
     search: Optional[str] = None
 ):
     # A. Query Base sobre PRODUCTOS
@@ -144,7 +144,7 @@ def reporte_dashboard_periodo(
 def reporte_matrix_global(
     session: Session = Depends(get_session),
     page: int = Query(1, ge=1),
-    limit: int = Query(10, le=100),
+    limit: int = Query(10, ge=1, le=100),
     search: Optional[str] = None,
     categoria: Optional[str] = None,
     periodo_id: Optional[int] = None
@@ -224,7 +224,7 @@ def reporte_matrix_semanal(
     periodo_id: int, 
     session: Session = Depends(get_session),
     page: int = Query(1, ge=1),
-    limit: int = Query(10, le=100)
+    limit: int = Query(10, ge=1, le=100)
 ):
     # A. Obtener Headers (Semanas)
     semanas = session.exec(select(Semana).where(Semana.periodo_id == periodo_id).order_by(Semana.numero)).all()

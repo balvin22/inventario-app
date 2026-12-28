@@ -1,14 +1,16 @@
 # app/core/pagination.py
 from typing import Generic, TypeVar, List
 from math import ceil
-from sqlmodel import SQLModel, select, func, Session
+from pydantic import BaseModel
+from sqlmodel import select, func, Session
 from fastapi import Query
 
 # 1. Definimos una variable genérica "T"
 T = TypeVar("T")
 
 # 2. El Schema de Respuesta Genérico
-class Page(SQLModel, Generic[T]):
+# (BaseModel y no SQLModel: SQLModel no resuelve genéricos y Page[X] no aplicaría el esquema X)
+class Page(BaseModel, Generic[T]):
     data: List[T]
     total: int
     page: int
@@ -21,7 +23,7 @@ class PaginationParams:
         self,
         page: int = Query(1, ge=1, description="Número de página"),
         # --- CORRECCIÓN AQUÍ: Cambiamos 100 por 2000 ---
-        limit: int = Query(20, le=2000, description="Registros por página"),
+        limit: int = Query(20, ge=1, le=2000, description="Registros por página"),
     ):
         self.page = page
         self.limit = limit

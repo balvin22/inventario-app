@@ -7,7 +7,12 @@ import os
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATE_DIR = os.path.join(BASE_DIR, "templates")
 
-env = Environment(loader=FileSystemLoader(TEMPLATE_DIR))
+# autoescape: los datos del usuario se imprimen como texto, nunca como HTML
+env = Environment(loader=FileSystemLoader(TEMPLATE_DIR), autoescape=True)
+
+def bloquear_recursos_externos(url, *args, **kwargs):
+    """La plantilla no usa recursos externos: se impide leer archivos o URLs al generar el PDF."""
+    raise ValueError("Recurso externo no permitido en el PDF")
 
 def generar_pdf_entrega(datos_entrega: dict) -> bytes:
     """
@@ -20,6 +25,6 @@ def generar_pdf_entrega(datos_entrega: dict) -> bytes:
     html_content = template.render(datos_entrega)
     
     # 3. Generar PDF en memoria
-    pdf_bytes = HTML(string=html_content).write_pdf()
+    pdf_bytes = HTML(string=html_content, url_fetcher=bloquear_recursos_externos).write_pdf()
     
     return pdf_bytes

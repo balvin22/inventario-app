@@ -1,16 +1,29 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, desc, select, func
+from app.core.auth import get_usuario_actual, requiere_admin
 from app.db.session import get_session
 from app.core.pagination import paginate, Page, PaginationParams
-from app.models.inventory import Movimiento, Producto, CategoriaProducto, TipoMovimiento, TipoDestino
+from app.models.inventory import Movimiento, Periodo, Producto, Semana, CategoriaProducto, TipoMovimiento, TipoDestino, Usuario
 from app.schemas.inventory import MovimientoCreate, MovimientoRead, MovimientoUpdate, MovimientoPaginated
 from typing import Optional
 import math
 
 router = APIRouter(prefix="/movimientos", tags=["Movimientos"])
 
+def validar_periodo_y_semana(session: Session, periodo_id: int, semana_id: Optional[int]) -> None:
+    if not session.get(Periodo, periodo_id):
+        raise HTTPException(status_code=404, detail="Periodo no encontrado")
+    if semana_id is not None:
+        semana = session.get(Semana, semana_id)
+        if not semana or semana.periodo_id != periodo_id:
+            raise HTTPException(status_code=400, detail="La semana no pertenece al periodo seleccionado.")
+
 @router.post("/", response_model=MovimientoRead)
-def registrar_movimiento(movimiento: MovimientoCreate, session: Session = Depends(get_session)):
+def registrar_movimiento(
+    movimiento: MovimientoCreate,
+    session: Session = Depends(get_session),
+    usuario: Usuario = Depends(get_usuario_actual)
+):
     producto = session.get(Producto, movimiento.producto_id)
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
@@ -38,7 +51,10 @@ def registrar_movimiento(movimiento: MovimientoCreate, session: Session = Depend
         if movimiento.destino_tipo == TipoDestino.RUTA and not movimiento.ruta_nombre:
              raise HTTPException(status_code=400, detail="Nombre de ruta obligatorio.")
 
-    db_movimiento = Movimiento.model_validate(movimiento)
+    validar_periodo_y_semana(session, movimiento.periodo_id, movimiento.semana_id)
+
+    db_movimiento = Movimiento.model_validate(movimiento.model_dump(exclude_none=True))
+    db_movimiento.usuario_id = usuario.id
     session.add(db_movimiento)
     session.commit()
     session.refresh(db_movimiento)
@@ -92,11 +108,22 @@ def actualizar_movimiento(
         raise HTTPException(status_code=404, detail="Movimiento no encontrado")
 
     update_data = movimiento_data.model_dump(exclude_unset=True)
+    if "producto_id" in update_data and not session.get(Producto, update_data["producto_id"]):
+        raise HTTPException(status_code=404, detail="Producto no encontrado")
+
+    validar_periodo_y_semana(
+        session,
+        update_data.get("periodo_id", db_movimiento.periodo_id),
+        update_data.get("semana_id", db_movimiento.semana_id)
+    )
+
     for key, value in update_data.items():
         setattr(db_movimiento, key, value)
 
     # RE-VALIDAR INTEGRIDAD
     producto = session.get(Producto, db_movimiento.producto_id)
+    if not producto:
+        raise HTTPException(status_code=404, detail="Producto no encontrado")
     
     if producto.categoria == CategoriaProducto.GRANO and db_movimiento.tipo == TipoMovimiento.ENTRADA:
         query = select(Movimiento).where(
@@ -126,7 +153,7 @@ def actualizar_movimiento(
     session.refresh(db_movimiento)
     return db_movimiento
 
-@router.delete("/{movimiento_id}")
+@router.delete("/{movimiento_id}", dependencies=[Depends(requiere_admin)])
 def eliminar_movimiento(movimiento_id: int, session: Session = Depends(get_session)):
     db_movimiento = session.get(Movimiento, movimiento_id)
     if not db_movimiento:

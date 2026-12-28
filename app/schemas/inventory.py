@@ -1,12 +1,25 @@
 from sqlmodel import SQLModel
-from datetime import datetime
+from datetime import datetime, timezone
+from pydantic import field_serializer, field_validator
 from typing import Optional, List
 from app.models.inventory import CategoriaProducto, TipoMovimiento, TipoDestino
 import math
 
+def a_utc_naive(valor: Optional[datetime]) -> Optional[datetime]:
+    """La BD guarda las fechas en UTC sin zona horaria."""
+    if valor is not None and valor.tzinfo is not None:
+        return valor.astimezone(timezone.utc).replace(tzinfo=None)
+    return valor
+
+def cantidad_positiva(valor: Optional[float]) -> Optional[float]:
+    if valor is not None and not (0 < valor < math.inf):
+        raise ValueError("La cantidad debe ser mayor que cero")
+    return valor
+
 # --- MOVIMIENTOS ---
 
-class MovimientoCreate(SQLModel):
+# Campos comunes, sin validar: las lecturas no deben fallar por datos antiguos
+class MovimientoBase(SQLModel):
     fecha: Optional[datetime] = None
     producto_id: int
     cantidad: float
@@ -16,6 +29,17 @@ class MovimientoCreate(SQLModel):
     destino_tipo: Optional[TipoDestino] = None
     ruta_nombre: Optional[str] = None
     nota_terceros: Optional[str] = None
+
+class MovimientoCreate(MovimientoBase):
+    @field_validator("fecha")
+    @classmethod
+    def normalizar_fecha(cls, v):
+        return a_utc_naive(v)
+
+    @field_validator("cantidad")
+    @classmethod
+    def validar_cantidad(cls, v):
+        return cantidad_positiva(v)
 
 class MovimientoUpdate(SQLModel):
     fecha: Optional[datetime] = None
@@ -28,11 +52,36 @@ class MovimientoUpdate(SQLModel):
     ruta_nombre: Optional[str] = None
     nota_terceros: Optional[str] = None
 
-class MovimientoRead(MovimientoCreate):
+    @field_validator("fecha")
+    @classmethod
+    def normalizar_fecha(cls, v):
+        return a_utc_naive(v)
+
+    @field_validator("cantidad")
+    @classmethod
+    def validar_cantidad(cls, v):
+        return cantidad_positiva(v)
+
+    @field_validator("fecha", "producto_id", "cantidad", "tipo", "periodo_id")
+    @classmethod
+    def rechazar_nulos(cls, v):
+        # Se pueden omitir, pero no enviar como null: son obligatorios en la BD
+        if v is None:
+            raise ValueError("Este campo no puede ser nulo")
+        return v
+
+class MovimientoRead(MovimientoBase):
     id: int
     fecha: datetime
+    usuario_id: Optional[int] = None
+    usuario_nombre: Optional[str] = None
     # Opcional: Agregar nombre del producto para evitar joins extras en frontend
     # producto_nombre: Optional[str] = None 
+
+    @field_serializer("fecha")
+    def fecha_en_utc(self, v: datetime) -> str:
+        # Se indica la zona (UTC) para que el navegador la convierta a la hora local
+        return v.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
 
 # --- NUEVO: SCHEMA DE PAGINACIÓN ---
 # Esto es lo que devolveremos al frontend
