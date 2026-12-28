@@ -14,7 +14,8 @@ if "sqlite" in connection_string:
 # 3. Creamos el motor de base de datos
 engine = create_engine(
     connection_string, 
-    echo=True, # Muestra el SQL en consola (útil para debug)
+    echo=settings.SQL_ECHO,
+    pool_pre_ping=True, # Neon cierra las conexiones inactivas: se comprueban antes de reutilizarlas
     hide_parameters=True, # Evita que hashes de contraseñas y datos queden en los logs
     connect_args=connect_args
 )

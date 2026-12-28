@@ -46,3 +46,16 @@ def test_varios_procesos_pueden_arrancar_a_la_vez(base_vacia):
     assert [p.wait(timeout=60) for p in procesos] == [0] * 4
     with base_vacia.connect() as conexion:
         assert conexion.execute(text("SELECT count(*) FROM usuario")).scalar() == 1
+
+
+def test_se_recupera_si_la_base_cierra_la_conexion(admin, base_vacia):
+    """Neon cierra las conexiones cuando se queda en reposo."""
+    if base_vacia.dialect.name != "postgresql":
+        pytest.skip("Solo aplica a PostgreSQL")
+    assert admin.get("/productos/").status_code == 200
+    with base_vacia.connect() as conexion:
+        conexion.execution_options(isolation_level="AUTOCOMMIT").execute(text(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        ))
+    assert admin.get("/productos/").status_code == 200

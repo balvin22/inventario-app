@@ -105,6 +105,7 @@ La API queda en `http://127.0.0.1:8000` y la documentación en `http://127.0.0.1
 | `ADMIN_PASSWORD` | Contraseña del primer administrador. Sin ella no se crea | — |
 | `CORS_ORIGINS` | Dominios del frontend, separados por comas | `http://localhost:5173,http://127.0.0.1:5173` |
 | `SESION_HORAS` | Duración de la sesión | `12` |
+| `SQL_ECHO` | Muestra las consultas SQL en consola | `false` |
 
 Para cargar datos de prueba: `pip install -r requirements-dev.txt` y luego `python seed.py`. El script escribe en la base de `DATABASE_URL` y puede borrar su contenido: no lo uses en producción.
 

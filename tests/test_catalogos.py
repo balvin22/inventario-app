@@ -76,3 +76,27 @@ def test_un_producto_antiguo_sin_nombre_no_rompe_el_listado(admin, datos, base_v
     with base_vacia.begin() as conexion:
         conexion.execute(text("UPDATE producto SET nombre = ''"))
     assert admin.get("/productos/").status_code == 200
+
+
+def test_estadisticas_por_categoria(admin, datos):
+    assert admin.get("/productos/stats").json() == {"all": 0, "grano": 0, "galeria": 0, "aseo": 0}
+    datos.producto("Arroz")
+    datos.producto("Lenteja")
+    datos.producto("Jabón", "aseo")
+    assert admin.get("/productos/stats").json() == {"all": 3, "grano": 2, "galeria": 0, "aseo": 1}
+
+
+def test_las_paginas_no_repiten_ni_omiten_filas(admin, datos):
+    periodo = datos.periodo()
+    for i in range(12):
+        producto = datos.producto("Mismo nombre", "aseo")
+        datos.entrada(producto, periodo, fecha="2026-01-05T10:00:00Z")
+    for url in ("/productos/", "/movimientos/"):
+        ids = [f["id"] for p in range(1, 5) for f in admin.get(url, params={"page": p, "limit": 3}).json()["data"]]
+        assert len(ids) == len(set(ids)) == 12
+
+
+def test_los_productos_se_listan_por_nombre(admin, datos):
+    for nombre in ("papa", "Arroz", "Lenteja"):
+        datos.producto(nombre)
+    assert [p["nombre"] for p in admin.get("/productos/").json()["data"]] == ["Arroz", "Lenteja", "papa"]

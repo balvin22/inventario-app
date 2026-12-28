@@ -113,3 +113,42 @@ def test_el_pdf_se_genera_sin_acceso_a_recursos_externos(monkeypatch):
     pdf_service.generar_pdf_entrega({})
     with pytest.raises(ValueError):
         opciones["url_fetcher"]("file:///etc/hostname")
+
+
+@pytest.fixture
+def por_estado(datos):
+    """Arroz con existencias, Jabón en cero (0,1 + 0,2 − 0,3), Papa en negativo y Sal sin movimientos."""
+    periodo = datos.periodo()
+    arroz, jabon, papa = datos.producto("Arroz"), datos.producto("Jabón", "aseo"), datos.producto("Papa", "galeria")
+    datos.producto("Sal")
+    datos.entrada(arroz, periodo, 10)
+    datos.entrada(jabon, periodo, 0.1)
+    datos.entrada(jabon, periodo, 0.2)
+    datos.salida(jabon, periodo, 0.3)
+    datos.salida(papa, periodo, 4)
+    return periodo
+
+
+def test_resumen_y_filtro_por_estado(admin, por_estado):
+    def consultar(**filtros):
+        cuerpo = admin.get("/reportes/dashboard/matrix/global", params=filtros).json()
+        return cuerpo["resumen"], [f["nombre"] for f in cuerpo["data"]], cuerpo["pagination"]["total"]
+
+    resumen = {"total": 4, "disponible": 1, "agotado": 2, "negativo": 1}
+    assert consultar()[0] == resumen
+    # El resumen no cambia al elegir un estado: sirve para pasar de uno a otro
+    assert consultar(estado="negativo") == (resumen, ["Papa"], 1)
+    assert consultar(estado="agotado") == (resumen, ["Jabón", "Sal"], 2)
+    assert consultar(estado="disponible", periodo_id=por_estado) == (resumen, ["Arroz"], 1)
+    assert consultar(categoria="grano")[0] == {"total": 2, "disponible": 1, "agotado": 1, "negativo": 0}
+    assert admin.get("/reportes/dashboard/matrix/global", params={"estado": "otro"}).status_code == 422
+
+
+def test_el_excel_y_el_acta_respetan_el_estado(admin, por_estado, monkeypatch):
+    respuesta = admin.get("/reportes/exportar-excel", params={"estado": "negativo"})
+    assert [f[1] for f in load_workbook(BytesIO(respuesta.content)).active.values][1:] == ["Papa"]
+
+    recibido = {}
+    monkeypatch.setattr("app.routers.reportes.generar_pdf_entrega", lambda d: recibido.update(d) or b"%PDF")
+    assert admin.post("/reportes/descargar-acta-pdf", json={**ACTA, "estado": "negativo"}).status_code == 200
+    assert [i["description"] for i in recibido["items"]] == ["Papa"]

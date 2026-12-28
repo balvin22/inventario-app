@@ -20,6 +20,9 @@ class Settings(BaseSettings):
 
     SESION_HORAS: int = 12
 
+    # Muestra cada consulta SQL en consola (solo para depurar)
+    SQL_ECHO: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         case_sensitive=True,

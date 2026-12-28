@@ -46,6 +46,7 @@ app.add_middleware(
     allow_origins=settings.cors_origins, # Se configura con CORS_ORIGINS
     allow_methods=["*"],
     allow_headers=["*"],
+    max_age=7200, # El navegador recuerda el permiso y evita una consulta previa en cada petición
 )
 # 2. Incluir el router en la app
 app.include_router(auth.router)

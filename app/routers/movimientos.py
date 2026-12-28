@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import joinedload
 from sqlmodel import Session, desc, select, func
 from app.core.auth import get_usuario_actual, requiere_admin
 from app.db.session import get_session
@@ -81,7 +82,7 @@ def listar_movimientos(
     destino_tipo: Optional[TipoDestino] = None
 ):
     # A. Construir la Query Base (con Join para buscar por nombre de producto)
-    query = select(Movimiento).join(Producto)
+    query = select(Movimiento).join(Producto).options(joinedload(Movimiento.usuario))
 
     # B. Aplicar Filtros Dinámicos
     if search:
@@ -97,8 +98,8 @@ def listar_movimientos(
     if destino_tipo:
         query = query.where(Movimiento.destino_tipo == destino_tipo)
 
-    # C. Ordenar (Más reciente primero)
-    query = query.order_by(desc(Movimiento.fecha))
+    # C. Ordenar (Más reciente primero; el id desempata para no repetir filas entre páginas)
+    query = query.order_by(desc(Movimiento.fecha), desc(Movimiento.id))
 
     # D. ¡MAGIA! Paginar y retornar
     return paginate(session, query, pagination)
