@@ -1,0 +1,48 @@
+import subprocess
+import sys
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import inspect, text
+from sqlmodel import SQLModel
+
+from app.main import app
+from tests.conftest import ADMIN_PASSWORD
+
+
+def test_actualiza_una_base_anterior_sin_perder_datos(base_vacia):
+    """Simula la base previa a la autenticación: sin usuarios y sin movimiento.usuario_id."""
+    tablas = SQLModel.metadata.tables
+    SQLModel.metadata.create_all(base_vacia, tables=[tablas[t] for t in ("periodo", "producto", "semana", "ruta")])
+    with base_vacia.begin() as conexion:
+        conexion.execute(text(
+            "CREATE TABLE movimiento (id INTEGER PRIMARY KEY, fecha TIMESTAMP, cantidad FLOAT, producto_id INTEGER)"
+        ))
+        conexion.execute(text("INSERT INTO movimiento VALUES (1, '2026-01-01 10:00:00', 7, 1)"))
+
+    for _ in range(2):  # la segunda vez no debe cambiar nada
+        with TestClient(app):
+            pass
+
+    assert "usuario_id" in {c["name"] for c in inspect(base_vacia).get_columns("movimiento")}
+    with base_vacia.connect() as conexion:
+        assert conexion.execute(text("SELECT cantidad, usuario_id FROM movimiento")).one() == (7, None)
+        assert conexion.execute(text("SELECT count(*) FROM usuario")).scalar() == 1
+
+
+def test_admin_password_solo_sirve_para_crear_la_primera_cuenta(admin, monkeypatch):
+    monkeypatch.setattr("app.main.settings.ADMIN_PASSWORD", "otra-clave-distinta")
+    with TestClient(app) as cliente:
+        entrar = lambda clave: cliente.post("/auth/login", json={"usuario": "admin", "password": clave}).status_code
+        assert entrar("otra-clave-distinta") == 401
+        assert entrar(ADMIN_PASSWORD) == 200
+
+
+def test_varios_procesos_pueden_arrancar_a_la_vez(base_vacia):
+    if base_vacia.dialect.name != "postgresql":
+        pytest.skip("El bloqueo de arranque solo aplica a PostgreSQL")
+    codigo = "from fastapi.testclient import TestClient; from app.main import app\nwith TestClient(app): pass"
+    procesos = [subprocess.Popen([sys.executable, "-c", codigo], stdout=subprocess.DEVNULL) for _ in range(4)]
+    assert [p.wait(timeout=60) for p in procesos] == [0] * 4
+    with base_vacia.connect() as conexion:
+        assert conexion.execute(text("SELECT count(*) FROM usuario")).scalar() == 1

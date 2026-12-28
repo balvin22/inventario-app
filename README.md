@@ -6,8 +6,9 @@ API REST para gestionar el inventario de una bodega que despacha productos por r
 
 ## ✨ Funcionalidades
 
+- **Inicio de sesión con dos roles** (administrador y operador) y registro de quién hizo cada movimiento.
 - **Productos** por categoría (grano, galería, aseo), con estadísticas y paginación.
-- **Movimientos** de entrada y salida; las salidas registran su destino (una ruta o un tercero).
+- **Movimientos** de entrada y salida; las salidas registran su destino (una ruta o un tercero). La API valida cantidades, periodos y semanas, y ofrece el stock por producto.
 - **Periodos y semanas** para organizar la operación mes a mes.
 - **Catálogo de rutas** de distribución.
 - **Reportes e indicadores:** inventario paginado, matriz global y por periodo, consumo por ruta.
@@ -23,6 +24,8 @@ API REST para gestionar el inventario de una bodega que despacha productos por r
 | ORM y validación | SQLModel (SQLAlchemy 2 + Pydantic 2) |
 | Base de datos | PostgreSQL en producción · SQLite en local |
 | Reportes | pandas · openpyxl · Jinja2 · WeasyPrint |
+| Autenticación | Sesiones con token en la base de datos · contraseñas con scrypt |
+| Pruebas | pytest · GitHub Actions |
 | Configuración | pydantic-settings (`.env`) |
 | Despliegue | Render |
 
@@ -30,23 +33,49 @@ API REST para gestionar el inventario de una bodega que despacha productos por r
 
 ```
 app/
-├── core/        # configuración y paginación
+├── core/        # configuración, seguridad, permisos y paginación
 ├── db/          # sesión y creación de tablas
-├── models/      # tablas SQLModel: Periodo, Semana, Producto, Movimiento, Ruta
+├── models/      # tablas SQLModel: Periodo, Semana, Producto, Movimiento, Ruta, Usuario, Sesion
 ├── schemas/     # modelos de entrada y salida
-├── routers/     # periodos, productos, movimientos, rutas, reportes
+├── routers/     # auth, usuarios, periodos, productos, movimientos, rutas, reportes
 ├── services/    # generación de PDF
 └── templates/   # plantilla HTML del acta de entrega
+tests/           # pruebas automáticas
 seed.py          # carga datos de prueba
 ```
+
+## 🔐 Usuarios y permisos
+
+Salvo `/` y `/auth/login`, todas las rutas exigen la cabecera `Authorization: Bearer <token>`.
+
+| Acción | Administrador | Operador |
+|---|:---:|:---:|
+| Consultar inventario y descargar reportes | ✅ | ✅ |
+| Registrar y editar movimientos | ✅ | ✅ |
+| Borrar movimientos | ✅ | — |
+| Gestionar productos, periodos, semanas y rutas | ✅ | — |
+| Gestionar usuarios | ✅ | — |
+
+El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMIN_PASSWORD`, **solo si todavía no hay usuarios**. Después, las contraseñas se cambian desde la aplicación.
+
+## 📏 Reglas de inventario
+
+- **Grano:** una sola entrada por periodo, sin semana.
+- **Galería:** las entradas siempre requieren semana.
+- **Aseo:** las entradas requieren semana solo si el periodo tiene semanas creadas.
+- Las cantidades deben ser mayores que cero. Una salida puede superar el stock: la interfaz lo advierte, pero no lo impide.
+- No se pueden borrar productos, periodos ni semanas con movimientos. Las rutas y los usuarios se desactivan.
+- Las fechas de los movimientos se guardan y se devuelven en UTC.
 
 ## 🔌 Endpoints principales
 
 | Recurso | Rutas |
 |---|---|
-| Productos | `GET/POST /productos` · `PUT/DELETE /productos/{id}` · `GET /productos/stats` |
+| Sesión | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` |
+| Usuarios | `GET/POST /usuarios` · `PATCH /usuarios/{id}` |
+| Productos | `GET/POST /productos` · `PUT/DELETE /productos/{id}` · `GET /productos/stats` · `GET /productos/{id}/stock` |
 | Movimientos | `GET/POST /movimientos` · `PATCH/DELETE /movimientos/{id}` |
-| Periodos | `GET/POST /periodos` · `GET/POST /periodos/{id}/semanas` |
+| Periodos | `GET/POST /periodos` · `PUT/DELETE /periodos/{id}` · `GET/POST /periodos/{id}/semanas` · `PUT/DELETE /periodos/semanas/{id}` |
 | Rutas | `GET/POST /rutas` · `PUT/DELETE /rutas/{id}` |
 | Reportes | `/reportes/inventario-paginado` · `/reportes/dashboard/matrix/global` · `/reportes/consumo-ruta` · `/reportes/exportar-excel` · `/reportes/descargar-acta-pdf` |
 
@@ -60,21 +89,45 @@ cd inventario-app
 python -m venv venv
 source venv/bin/activate        # En Windows: venv\Scripts\activate
 pip install -r requirements.txt
+cp .env.example .env            # y define ADMIN_PASSWORD (mínimo 8 caracteres)
 
 uvicorn app.main:app --reload
 ```
 
 La API queda en `http://127.0.0.1:8000` y la documentación en `http://127.0.0.1:8000/docs`.
 
-Por defecto usa SQLite. Para usar PostgreSQL, crea un archivo `.env`:
+### Variables de entorno
 
-```env
-DATABASE_URL=postgresql://usuario:clave@localhost:5432/inventario
-```
+| Variable | Para qué sirve | Por defecto |
+|---|---|---|
+| `DATABASE_URL` | Conexión a la base de datos | SQLite local (`database.db`) |
+| `ADMIN_USUARIO` | Usuario del primer administrador | `admin` |
+| `ADMIN_PASSWORD` | Contraseña del primer administrador. Sin ella no se crea | — |
+| `CORS_ORIGINS` | Dominios del frontend, separados por comas | `http://localhost:5173,http://127.0.0.1:5173` |
+| `SESION_HORAS` | Duración de la sesión | `12` |
 
-Para cargar datos de prueba: `pip install faker` y luego `python seed.py`.
+Para cargar datos de prueba: `pip install -r requirements-dev.txt` y luego `python seed.py`. El script escribe en la base de `DATABASE_URL` y puede borrar su contenido: no lo uses en producción.
 
 > WeasyPrint necesita algunas librerías del sistema para generar PDF. Consulta su [guía de instalación](https://doc.courtbouillon.org/weasyprint/stable/first_steps.html).
+
+## 🧪 Pruebas
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+Usan un SQLite temporal y no tocan tu base local. Para ejecutarlas en PostgreSQL, indica una base **vacía cuyo nombre contenga `test`**, porque borran todas sus tablas:
+
+```bash
+TEST_DATABASE_URL=postgresql://usuario:clave@localhost:5432/inventario_test pytest
+```
+
+GitHub Actions las ejecuta en ambos motores en cada pull request.
+
+## 🚢 Despliegue
+
+En Render, define `DATABASE_URL`, `ADMIN_PASSWORD` y `CORS_ORIGINS` antes del primer arranque. Al iniciar, la aplicación crea las tablas que falten y actualiza las bases anteriores a la autenticación; haz una copia antes de actualizar.
 
 ## 👤 Autor
 
