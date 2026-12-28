@@ -5,7 +5,7 @@ from app.core.auth import get_usuario_actual, requiere_admin
 from app.db.session import get_session
 from app.core.pagination import paginate, Page, PaginationParams
 from app.models.inventory import Movimiento, Periodo, Producto, Semana, CategoriaProducto, TipoMovimiento, TipoDestino, Usuario
-from app.schemas.inventory import MovimientoCreate, MovimientoRead, MovimientoUpdate, MovimientoPaginated
+from app.schemas.inventory import DespachoCreate, MovimientoCreate, MovimientoRead, MovimientoUpdate, MovimientoPaginated
 from typing import Optional
 import math
 
@@ -24,6 +24,45 @@ def validar_periodo_y_semana(session: Session, periodo_id: int, semana_id: Optio
         semana = session.get(Semana, semana_id)
         if not semana or semana.periodo_id != periodo_id:
             raise HTTPException(status_code=400, detail="La semana no pertenece al periodo seleccionado.")
+
+def validar_destino(destino_tipo: Optional[TipoDestino], ruta_nombre: Optional[str], nota_terceros: Optional[str]) -> None:
+    if not destino_tipo:
+        raise HTTPException(status_code=400, detail="Falta especificar RUTA o TERCERO.")
+    if destino_tipo == TipoDestino.TERCERO and not nota_terceros:
+        raise HTTPException(status_code=400, detail="Nota obligatoria para terceros.")
+    if destino_tipo == TipoDestino.RUTA and not ruta_nombre:
+        raise HTTPException(status_code=400, detail="Nombre de ruta obligatorio.")
+
+@router.post("/despacho")
+def registrar_despacho(
+    despacho: DespachoCreate,
+    session: Session = Depends(get_session),
+    usuario: Usuario = Depends(get_usuario_actual)
+):
+    """Registra una salida por producto en una sola transacción: se guardan todas o ninguna."""
+    validar_destino(despacho.destino_tipo, despacho.ruta_nombre, despacho.nota_terceros)
+    validar_periodo_y_semana(session, despacho.periodo_id, despacho.semana_id)
+
+    ids = [i.producto_id for i in despacho.items]
+    categorias = dict(session.exec(select(Producto.id, Producto.categoria).where(Producto.id.in_(ids))).all())
+    if len(categorias) != len(ids):
+        raise HTTPException(status_code=404, detail="Uno de los productos ya no existe. Actualiza la página.")
+
+    a_ruta = despacho.destino_tipo == TipoDestino.RUTA
+    comunes = {
+        "tipo": TipoMovimiento.SALIDA, "periodo_id": despacho.periodo_id, "usuario_id": usuario.id,
+        "destino_tipo": despacho.destino_tipo,
+        "ruta_nombre": despacho.ruta_nombre if a_ruta else None,
+        "nota_terceros": None if a_ruta else despacho.nota_terceros,
+    }
+    if despacho.fecha:
+        comunes["fecha"] = despacho.fecha
+    for item in despacho.items:
+        # El grano se controla por periodo, no por semana
+        semana_id = None if categorias[item.producto_id] == CategoriaProducto.GRANO else despacho.semana_id
+        session.add(Movimiento(producto_id=item.producto_id, cantidad=item.cantidad, semana_id=semana_id, **comunes))
+    session.commit()
+    return {"registrados": len(ids)}
 
 @router.post("/", response_model=MovimientoRead)
 def registrar_movimiento(
@@ -51,12 +90,7 @@ def registrar_movimiento(
             raise HTTPException(status_code=400, detail=f"Las entradas de {producto.categoria.name} requieren semana.")
 
     if movimiento.tipo == TipoMovimiento.SALIDA:
-        if not movimiento.destino_tipo:
-            raise HTTPException(status_code=400, detail="Falta especificar RUTA o TERCERO.")
-        if movimiento.destino_tipo == TipoDestino.TERCERO and not movimiento.nota_terceros:
-             raise HTTPException(status_code=400, detail="Nota obligatoria para terceros.")
-        if movimiento.destino_tipo == TipoDestino.RUTA and not movimiento.ruta_nombre:
-             raise HTTPException(status_code=400, detail="Nombre de ruta obligatorio.")
+        validar_destino(movimiento.destino_tipo, movimiento.ruta_nombre, movimiento.nota_terceros)
 
     validar_periodo_y_semana(session, movimiento.periodo_id, movimiento.semana_id)
 

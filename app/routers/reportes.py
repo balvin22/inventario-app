@@ -65,6 +65,19 @@ def condicion_estado(saldo, estado: EstadoStock):
         "agotado": saldo.between(-margen, margen),
     }[estado]
 
+def saldos_iniciales(session: Session, periodo_id: int, producto_ids: List[int]) -> dict:
+    """Saldo con el que cada producto llega al periodo: la suma de todos los periodos anteriores."""
+    periodos = session.exec(select(Periodo.id).order_by(Periodo.fecha_inicio, Periodo.id)).all()
+    if periodo_id not in periodos:
+        return {}
+    anteriores = periodos[:periodos.index(periodo_id)]
+    con_signo = case((Movimiento.tipo == TipoMovimiento.ENTRADA, Movimiento.cantidad), else_=-Movimiento.cantidad)
+    return dict(session.exec(
+        select(Movimiento.producto_id, func.sum(con_signo))
+        .where(Movimiento.periodo_id.in_(anteriores), Movimiento.producto_id.in_(producto_ids))
+        .group_by(Movimiento.producto_id)
+    ).all())
+
 def totales_por_producto_y_periodo(
     session: Session,
     periodo_id: Optional[int] = None,
@@ -347,6 +360,7 @@ def reporte_matrix_semanal(
     ).all()
     
     movs_por_producto = {p.id: [] for p in productos_pagina}
+    iniciales = saldos_iniciales(session, periodo_id, list(movs_por_producto))
     for m in session.exec(select(Movimiento).where(
         Movimiento.periodo_id == periodo_id,
         Movimiento.producto_id.in_(list(movs_por_producto))
@@ -368,7 +382,11 @@ def reporte_matrix_semanal(
 
         t_in = sum(m.cantidad for m in movs_periodo if m.tipo == TipoMovimiento.ENTRADA)
         t_out = sum(m.cantidad for m in movs_periodo if m.tipo == TipoMovimiento.SALIDA)
-        fila["resumen"] = { "entradas": t_in, "salidas": t_out, "balance": t_in - t_out }
+        inicial = iniciales.get(prod.id, 0)
+        fila["resumen"] = {
+            "inicial": inicial, "entradas": t_in, "salidas": t_out,
+            "balance": t_in - t_out, "final": inicial + t_in - t_out
+        }
 
         # Si hay semanas, distribuir por semana
         if semanas:

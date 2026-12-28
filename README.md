@@ -63,6 +63,8 @@ El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMI
 - **Grano:** una sola entrada por periodo, sin semana.
 - **Galería:** las entradas siempre requieren semana.
 - **Aseo:** las entradas requieren semana solo si el periodo tiene semanas creadas.
+- Un **despacho** registra la salida de varios productos a un mismo destino: se guardan todos o ninguno.
+- El saldo de un periodo parte del saldo final de los anteriores, ordenados por fecha de inicio.
 - Las cantidades deben ser mayores que cero. Una salida puede superar el stock: la interfaz lo advierte, pero no lo impide.
 - No se pueden borrar productos, periodos ni semanas con movimientos. Las rutas y los usuarios se desactivan.
 - Las fechas de los movimientos se guardan y se devuelven en UTC.
@@ -73,8 +75,8 @@ El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMI
 |---|---|
 | Sesión | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` |
 | Usuarios | `GET/POST /usuarios` · `PATCH /usuarios/{id}` |
-| Productos | `GET/POST /productos` · `PUT/DELETE /productos/{id}` · `GET /productos/stats` · `GET /productos/{id}/stock` |
-| Movimientos | `GET/POST /movimientos` · `PATCH/DELETE /movimientos/{id}` |
+| Productos | `GET/POST /productos` · `PUT/DELETE /productos/{id}` · `GET /productos/stats` · `GET /productos/stock` · `GET /productos/{id}/stock` |
+| Movimientos | `GET/POST /movimientos` · `PATCH/DELETE /movimientos/{id}` · `POST /movimientos/despacho` |
 | Periodos | `GET/POST /periodos` · `PUT/DELETE /periodos/{id}` · `GET/POST /periodos/{id}/semanas` · `PUT/DELETE /periodos/semanas/{id}` |
 | Rutas | `GET/POST /rutas` · `PUT/DELETE /rutas/{id}` |
 | Reportes | `/reportes/inventario-paginado` · `/reportes/dashboard/matrix/global` · `/reportes/consumo-ruta` · `/reportes/exportar-excel` · `/reportes/descargar-acta-pdf` |
