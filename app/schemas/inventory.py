@@ -41,6 +41,39 @@ class MovimientoCreate(MovimientoBase):
     def validar_cantidad(cls, v):
         return cantidad_positiva(v)
 
+class ItemDespacho(SQLModel):
+    producto_id: int
+    cantidad: float
+
+    @field_validator("cantidad")
+    @classmethod
+    def validar_cantidad(cls, v):
+        return cantidad_positiva(v)
+
+class DespachoCreate(SQLModel):
+    """Salida de varios productos hacia un mismo destino."""
+    fecha: Optional[datetime] = None
+    periodo_id: int
+    semana_id: Optional[int] = None
+    destino_tipo: TipoDestino
+    ruta_nombre: Optional[str] = None
+    nota_terceros: Optional[str] = None
+    items: List[ItemDespacho]
+
+    @field_validator("fecha")
+    @classmethod
+    def normalizar_fecha(cls, v):
+        return a_utc_naive(v)
+
+    @field_validator("items")
+    @classmethod
+    def validar_items(cls, v):
+        if not v:
+            raise ValueError("El despacho no tiene productos")
+        if len({i.producto_id for i in v}) != len(v):
+            raise ValueError("Hay productos repetidos en el despacho")
+        return v
+
 class MovimientoUpdate(SQLModel):
     fecha: Optional[datetime] = None
     producto_id: Optional[int] = None

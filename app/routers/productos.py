@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import case
 from sqlmodel import Session, select, func
 from app.core.auth import requiere_admin
 from app.db.session import get_session
@@ -36,6 +37,13 @@ def obtener_estadisticas(session: Session = Depends(get_session)):
         select(Producto.categoria, func.count(Producto.id)).group_by(Producto.categoria)
     ).all())
     return {"all": sum(conteo.values()), **{c.value: conteo.get(c, 0) for c in CategoriaProducto}}
+
+@router.get("/stock")
+def obtener_stock_de_todos(session: Session = Depends(get_session)):
+    """Stock actual por producto: {producto_id: stock}. Los que no tienen movimientos no aparecen."""
+    con_signo = case((Movimiento.tipo == TipoMovimiento.ENTRADA, Movimiento.cantidad), else_=-Movimiento.cantidad)
+    saldos = session.exec(select(Movimiento.producto_id, func.sum(con_signo)).group_by(Movimiento.producto_id)).all()
+    return {producto_id: round(saldo, 4) for producto_id, saldo in saldos}
 
 @router.get("/{producto_id}/stock")
 def obtener_stock(

@@ -50,6 +50,28 @@ def test_detalle_del_periodo(admin, inventario):
     assert respuesta.json()["rutas_completas"]["Ruta Norte"]["1"][0]["cantidad"] == 3
 
 
+def test_el_saldo_pasa_de_un_periodo_al_siguiente(admin, datos):
+    def periodo(nombre, inicio):
+        return admin.post("/periodos/", json={"nombre": nombre, "fecha_inicio": inicio, "fecha_fin": inicio}).json()["id"]
+
+    # Se crean desordenados: cuenta la fecha de inicio, no el orden de creación
+    marzo, enero, febrero = periodo("Marzo", "2026-03-01"), periodo("Enero", "2026-01-01"), periodo("Febrero", "2026-02-01")
+    arroz, sal = datos.producto("Arroz"), datos.producto("Sal")
+    datos.entrada(arroz, enero, 10)
+    datos.salida(arroz, enero, 3)
+    datos.salida(arroz, febrero, 2)
+    datos.entrada(arroz, marzo, 1)
+
+    def saldos(periodo_id, producto):
+        r = fila(admin.get(f"/reportes/dashboard/matrix/{periodo_id}"), producto)["resumen"]
+        return r["inicial"], r["entradas"], r["salidas"], r["final"]
+
+    assert saldos(enero, arroz) == (0, 10, 3, 7)
+    assert saldos(febrero, arroz) == (7, 0, 2, 5)
+    assert saldos(marzo, arroz) == (5, 1, 0, 6)
+    assert saldos(marzo, sal) == (0, 0, 0, 0)
+
+
 def test_excel(admin, inventario):
     respuesta = admin.get("/reportes/exportar-excel")
     titulos, *filas = load_workbook(BytesIO(respuesta.content)).active.values
