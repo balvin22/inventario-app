@@ -33,6 +33,12 @@ def validar_destino(destino_tipo: Optional[TipoDestino], ruta_nombre: Optional[s
     if destino_tipo == TipoDestino.RUTA and not ruta_nombre:
         raise HTTPException(status_code=400, detail="Nombre de ruta obligatorio.")
 
+def validar_empaques(cantidad: float, empaques: Optional[list]) -> None:
+    """Los empaques no pueden sumar más que la cantidad total; lo que sobra son unidades sueltas."""
+    en_empaques = sum(e["unidades"] * e["cantidad"] for e in empaques or [])
+    if en_empaques > cantidad + 0.0001:
+        raise HTTPException(status_code=400, detail="La cantidad no coincide con los empaques indicados.")
+
 @router.post("/despacho")
 def registrar_despacho(
     despacho: DespachoCreate,
@@ -60,7 +66,9 @@ def registrar_despacho(
     for item in despacho.items:
         # El grano se controla por periodo, no por semana
         semana_id = None if categorias[item.producto_id] == CategoriaProducto.GRANO else despacho.semana_id
-        session.add(Movimiento(producto_id=item.producto_id, cantidad=item.cantidad, semana_id=semana_id, **comunes))
+        datos_item = item.model_dump()
+        validar_empaques(item.cantidad, datos_item["empaques"])
+        session.add(Movimiento(**datos_item, semana_id=semana_id, **comunes))
     session.commit()
     return {"registrados": len(ids)}
 
@@ -93,6 +101,7 @@ def registrar_movimiento(
         validar_destino(movimiento.destino_tipo, movimiento.ruta_nombre, movimiento.nota_terceros)
 
     validar_periodo_y_semana(session, movimiento.periodo_id, movimiento.semana_id)
+    validar_empaques(movimiento.cantidad, movimiento.model_dump()["empaques"])
 
     db_movimiento = Movimiento.model_validate(movimiento.model_dump(exclude_none=True))
     db_movimiento.usuario_id = usuario.id
@@ -158,8 +167,15 @@ def actualizar_movimiento(
         update_data.get("semana_id", db_movimiento.semana_id)
     )
 
+    # Si cambia la cantidad o el producto sin indicar empaques, los anteriores ya no describen lo registrado
+    if "empaques" not in update_data and any(
+        campo in update_data and update_data[campo] != getattr(db_movimiento, campo) for campo in ("cantidad", "producto_id")
+    ):
+        update_data["empaques"] = None
+
     for key, value in update_data.items():
         setattr(db_movimiento, key, value)
+    validar_empaques(db_movimiento.cantidad, db_movimiento.empaques)
 
     # RE-VALIDAR INTEGRIDAD
     producto = session.get(Producto, db_movimiento.producto_id)

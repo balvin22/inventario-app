@@ -65,6 +65,7 @@ El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMI
 - **Aseo:** las entradas requieren semana solo si el periodo tiene semanas creadas.
 - Un **despacho** registra la salida de varios productos a un mismo destino: se guardan todos o ninguno.
 - El saldo de un periodo parte del saldo final de los anteriores, ordenados por fecha de inicio.
+- Las cantidades se guardan siempre en la **unidad** del producto (bolsa, libra…). Un movimiento puede combinar varios **empaques** y unidades sueltas (10 cajas × 24 + 5 cajas × 12 + 3): se guarda el total y, aparte, cómo se contó.
 - Las cantidades deben ser mayores que cero. Una salida puede superar el stock: la interfaz lo advierte, pero no lo impide.
 - No se pueden borrar productos, periodos ni semanas con movimientos. Las rutas y los usuarios se desactivan.
 - Cada edición o borrado de movimientos, productos, periodos, semanas y rutas queda en el **historial**, con su autor y los valores anteriores.
