@@ -80,21 +80,22 @@
     <h2>Detalle de cantidades</h2>
     <table class="detalle">
         <thead>
-            <tr><th>Ref.</th><th>Producto</th><th class="n">Entradas</th><th class="n">Salidas</th><th class="n">{{ etiqueta_saldo }}</th><th class="equivale">Equivale a</th></tr>
+            <tr><th>Ref.</th><th>Producto</th><th class="n">Entradas</th><th class="n">Salidas</th>{% if con_ajustes %}<th class="n">Ajustes</th>{% endif %}<th class="n">{{ etiqueta_saldo }}</th><th class="equivale">Equivale a</th></tr>
         </thead>
         <tbody>
             {% for f in filas %}
-            {% if loop.changed(f.categoria) %}<tr class="categoria"><td colspan="6">{{ f.categoria }}</td></tr>{% endif %}
+            {% if loop.changed(f.categoria) %}<tr class="categoria"><td colspan="{{ 7 if con_ajustes else 6 }}">{{ f.categoria }}</td></tr>{% endif %}
             <tr>
                 <td class="ref">{{ f.ref }}</td>
                 <td>{{ f.producto }}{% if f.presentacion %}<small>{{ f.presentacion }}</small>{% endif %}</td>
                 <td class="n">{{ f.entradas | numero }}</td>
                 <td class="n">{{ f.salidas | numero }}</td>
+                {% if con_ajustes %}<td class="n">{{ '+' if f.ajustes > 0 }}{{ f.ajustes | numero }}</td>{% endif %}
                 <td class="n saldo {{ 'negativo' if f.saldo < 0 }}">{{ f.saldo | numero }}</td>
                 <td class="equivale {{ 'negativo' if f.saldo < 0 }}">{% for parte in f.equivale.split(' · ') %}{% if loop.first %}{{ parte }}{% else %}<small>{{ parte }}</small>{% endif %}{% endfor %}</td>
             </tr>
             {% else %}
-            <tr><td colspan="6">Ningún producto coincide con los filtros.</td></tr>
+            <tr><td colspan="{{ 7 if con_ajustes else 6 }}">Ningún producto coincide con los filtros.</td></tr>
             {% endfor %}
         </tbody>
     </table>

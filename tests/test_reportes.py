@@ -36,8 +36,8 @@ def fila(respuesta, producto_id):
 
 def test_matriz_global(admin, inventario):
     arroz = fila(admin.get("/reportes/dashboard/matrix/global"), inventario["arroz"])
-    assert arroz["global"] == {"entradas": 10, "salidas": 5, "balance": 5}
-    assert arroz["periodos"][str(inventario["enero"])] == {"entradas": 10, "salidas": 3, "balance": 7}
+    assert arroz["global"] == {"entradas": 10, "salidas": 5, "ajustes": 0, "balance": 5}
+    assert arroz["periodos"][str(inventario["enero"])] == {"entradas": 10, "salidas": 3, "ajustes": 0, "balance": 7}
 
     filtrada = admin.get("/reportes/dashboard/matrix/global", params={"periodo_id": inventario["febrero"]})
     assert fila(filtrada, inventario["arroz"])["global"]["balance"] == -2

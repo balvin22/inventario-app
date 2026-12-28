@@ -8,6 +8,7 @@ PUBLICAS = {("GET", "/"), ("POST", "/auth/login")}
 SOLO_ADMIN = {
     ("GET", "/historial/"),
     ("DELETE", "/movimientos/{movimiento_id}"),
+    ("POST", "/movimientos/ajuste"),
     ("POST", "/productos/"), ("PUT", "/productos/{producto_id}"), ("DELETE", "/productos/{producto_id}"),
     ("POST", "/periodos/"), ("PUT", "/periodos/{id}"), ("DELETE", "/periodos/{id}"),
     ("POST", "/periodos/{periodo_id}/semanas"),

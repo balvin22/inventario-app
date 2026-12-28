@@ -4,8 +4,9 @@ from sqlmodel import Session, desc, select, func
 from app.core.auth import get_usuario_actual, requiere_admin
 from app.db.session import esperar_turno, get_session
 from app.core.pagination import paginate, Page, PaginationParams
+from app.routers.productos import calcular_stock
 from app.models.inventory import Movimiento, Periodo, Producto, Semana, CategoriaProducto, TipoMovimiento, TipoDestino, Usuario
-from app.schemas.inventory import DespachoCreate, MovimientoCreate, MovimientoRead, MovimientoUpdate, MovimientoPaginated
+from app.schemas.inventory import AjusteCreate, DespachoCreate, MovimientoCreate, MovimientoRead, MovimientoUpdate, MovimientoPaginated
 from typing import Optional
 import math
 
@@ -39,14 +40,15 @@ def validar_empaques(cantidad: float, empaques: Optional[list]) -> None:
     if en_empaques > cantidad + 0.0001:
         raise HTTPException(status_code=400, detail="La cantidad no coincide con los empaques indicados.")
 
-def buscar_envio(session: Session, nuevos: list[Movimiento]) -> list[Movimiento]:
+CAMPOS_ENVIO = ("fecha", "producto_id", "cantidad", "tipo", "periodo_id", "semana_id", "destino_tipo", "ruta_nombre", "nota_terceros")
+
+def buscar_envio(session: Session, nuevos: list[Movimiento], campos: tuple = CAMPOS_ENVIO) -> list[Movimiento]:
     """Lo que ya se guardó con este mismo envío. Vacío si es la primera vez que llega."""
     envio_id = nuevos[0].envio_id
     if not envio_id:
         return []
     esperar_turno(session, f"envio:{envio_id}")
     guardados = session.exec(select(Movimiento).where(Movimiento.envio_id == envio_id)).all()
-    campos = ("fecha", "producto_id", "cantidad", "tipo", "periodo_id", "semana_id", "destino_tipo", "ruta_nombre", "nota_terceros")
     contenido = lambda movimientos: {tuple(getattr(m, c) for c in campos) for m in movimientos}
     if guardados and contenido(guardados) != contenido(nuevos):
         raise HTTPException(
@@ -54,20 +56,6 @@ def buscar_envio(session: Session, nuevos: list[Movimiento]) -> list[Movimiento]
             detail="Esto ya se había guardado con otros datos. Revísalo en Movimientos; si es un registro distinto, vuelve a enviarlo."
         )
     return guardados
-
-def validar_entrada_unica(session: Session, producto_id: int, periodo_id: int, excepto: Optional[int] = None) -> None:
-    """El grano admite una sola entrada por periodo."""
-    esperar_turno(session, f"grano:{producto_id}:{periodo_id}")
-    query = select(Movimiento.id).where(
-        Movimiento.producto_id == producto_id,
-        Movimiento.periodo_id == periodo_id,
-        Movimiento.tipo == TipoMovimiento.ENTRADA,
-        Movimiento.id != excepto if excepto else True
-    )
-    if session.exec(query).first():
-        raise HTTPException(status_code=400, detail=(
-            "Ya existe otra entrada de GRANO en este periodo." if excepto else "El GRANO solo puede tener una entrada por periodo."
-        ))
 
 @router.post("/despacho")
 def registrar_despacho(
@@ -125,10 +113,7 @@ def registrar_movimiento(
         return guardados[0]
 
     # --- VALIDACIONES DE NEGOCIO ---
-    if entrada_de_grano:
-        validar_entrada_unica(session, movimiento.producto_id, movimiento.periodo_id)
-
-    elif movimiento.tipo == TipoMovimiento.ENTRADA and not movimiento.semana_id:
+    if movimiento.tipo == TipoMovimiento.ENTRADA and not movimiento.semana_id:
         if entrada_requiere_semana(session, producto.categoria, movimiento.periodo_id):
             raise HTTPException(status_code=400, detail=f"Las entradas de {producto.categoria.name} requieren semana.")
 
@@ -143,6 +128,40 @@ def registrar_movimiento(
     session.refresh(db_movimiento)
     return db_movimiento
 
+@router.post("/ajuste", response_model=MovimientoRead, dependencies=[Depends(requiere_admin)])
+def registrar_ajuste(
+    ajuste: AjusteCreate,
+    session: Session = Depends(get_session),
+    usuario: Usuario = Depends(get_usuario_actual)
+):
+    """Registra la diferencia entre lo contado y las existencias. No modifica los movimientos anteriores."""
+    if not session.get(Producto, ajuste.producto_id):
+        raise HTTPException(status_code=404, detail="Producto no encontrado")
+    validar_periodo_y_semana(session, ajuste.periodo_id, None)
+
+    diferencia = round(ajuste.contado - ajuste.esperado, 4)
+    movimiento = Movimiento(
+        producto_id=ajuste.producto_id, periodo_id=ajuste.periodo_id, usuario_id=usuario.id, envio_id=ajuste.envio_id,
+        tipo=TipoMovimiento.ENTRADA if diferencia > 0 else TipoMovimiento.SALIDA, cantidad=abs(diferencia),
+        ajuste=ajuste.motivo, contado=ajuste.contado,
+    )
+    if guardados := buscar_envio(session, [movimiento], ("producto_id", "periodo_id", "tipo", "cantidad", "ajuste", "contado")):
+        return guardados[0]
+
+    # De uno en uno: dos ajustes a la vez sumarían la misma diferencia dos veces
+    esperar_turno(session, f"ajuste:{ajuste.producto_id}")
+    if abs(calcular_stock(session, ajuste.producto_id) - ajuste.esperado) > 0.0001:
+        raise HTTPException(status_code=409, detail="Las existencias cambiaron mientras contabas. Revisa la diferencia y vuelve a guardar.")
+    if not diferencia:
+        raise HTTPException(status_code=400, detail="Lo contado coincide con el sistema: no hay nada que ajustar.")
+    if diferencia > 0 and ajuste.motivo != "conteo":
+        raise HTTPException(status_code=400, detail="Ese motivo solo sirve cuando falta producto.")
+
+    session.add(movimiento)
+    session.commit()
+    session.refresh(movimiento)
+    return movimiento
+
 # --- ENDPOINT OPTIMIZADO: PAGINACIÓN Y FILTRADO ---
 @router.get("/", response_model=Page[MovimientoRead]) # <--- Usamos Page[...]
 def listar_movimientos(
@@ -152,6 +171,8 @@ def listar_movimientos(
     # 3. Filtros opcionales
     search: Optional[str] = None,
     tipo: Optional[TipoMovimiento] = None,
+    ajuste: Optional[bool] = None, # Solo los ajustes, o todo menos los ajustes
+    producto_id: Optional[int] = None,
     periodo_id: Optional[int] = None,
     semana_id: Optional[int] = None,
     ruta_nombre: Optional[str] = None,
@@ -165,6 +186,10 @@ def listar_movimientos(
         query = query.where(Producto.nombre.ilike(f"%{search}%"))
     if tipo:
         query = query.where(Movimiento.tipo == tipo)
+    if ajuste is not None:
+        query = query.where(Movimiento.ajuste.is_not(None) if ajuste else Movimiento.ajuste.is_(None))
+    if producto_id:
+        query = query.where(Movimiento.producto_id == producto_id)
     if periodo_id:
         query = query.where(Movimiento.periodo_id == periodo_id)
     if semana_id:
@@ -189,6 +214,8 @@ def actualizar_movimiento(
     db_movimiento = session.get(Movimiento, movimiento_id)
     if not db_movimiento:
         raise HTTPException(status_code=404, detail="Movimiento no encontrado")
+    if db_movimiento.ajuste:
+        raise HTTPException(status_code=400, detail="Un ajuste no se edita: elimínalo y registra otro.")
 
     update_data = movimiento_data.model_dump(exclude_unset=True)
     if "producto_id" in update_data and not session.get(Producto, update_data["producto_id"]):
@@ -216,7 +243,6 @@ def actualizar_movimiento(
         raise HTTPException(status_code=404, detail="Producto no encontrado")
     
     if producto.categoria == CategoriaProducto.GRANO and db_movimiento.tipo == TipoMovimiento.ENTRADA:
-        validar_entrada_unica(session, db_movimiento.producto_id, db_movimiento.periodo_id, excepto=movimiento_id)
         db_movimiento.semana_id = None
 
     elif db_movimiento.tipo == TipoMovimiento.ENTRADA and not db_movimiento.semana_id:

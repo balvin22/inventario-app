@@ -47,7 +47,6 @@ def test_repetir_un_despacho_no_lo_duplica(admin, base):
 
 
 def test_repetir_un_movimiento_devuelve_el_mismo(admin, base):
-    # Es grano: sin reconocer el envío, la segunda vez diría que ya existe una entrada
     primero, segundo = (admin.post("/movimientos/", json=entrada(base, envio_id=ENVIO)) for _ in range(2))
     assert primero.status_code == segundo.status_code == 200
     assert primero.json() == segundo.json()
@@ -75,8 +74,14 @@ def test_peticiones_simultaneas(admin, base, base_vacia):
         pytest.skip("El turno solo aplica a PostgreSQL")
     assert a_la_vez(admin, "/movimientos/despacho", [despacho(base)] * 5) == [200] * 5
     assert total(admin) == 2
-    assert a_la_vez(admin, "/movimientos/", [entrada(base, envio_id=str(i) * 32) for i in range(5)]) == [200] + [400] * 4
+    assert a_la_vez(admin, "/movimientos/", [entrada(base, envio_id=ENVIO[::-1] + "e")] * 5) == [200] * 5
     assert total(admin) == 3
+    # Varios ajustes a la vez no suman la misma diferencia
+    producto = entrada(base)["producto_id"]
+    actual = admin.get(f"/productos/{producto}/stock").json()["stock_actual"]
+    ajuste = {"producto_id": producto, "periodo_id": entrada(base)["periodo_id"], "contado": 500, "esperado": actual}
+    assert a_la_vez(admin, "/movimientos/ajuste", [{**ajuste, "envio_id": str(i) * 32} for i in range(5)]) == [200] + [409] * 4
+    assert admin.get(f"/productos/{producto}/stock").json()["stock_actual"] == 500
 
 
 def test_el_acta_lleva_la_fecha_de_colombia(admin, monkeypatch):

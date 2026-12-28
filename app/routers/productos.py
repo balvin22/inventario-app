@@ -45,6 +45,15 @@ def obtener_stock_de_todos(session: Session = Depends(get_session)):
     saldos = session.exec(select(Movimiento.producto_id, func.sum(con_signo)).group_by(Movimiento.producto_id)).all()
     return {producto_id: round(saldo, 4) for producto_id, saldo in saldos}
 
+def calcular_stock(session: Session, producto_id: int, excluir_movimiento_id: Optional[int] = None) -> float:
+    """Existencias sumando todos los periodos."""
+    query = select(Movimiento.tipo, func.sum(Movimiento.cantidad)).where(Movimiento.producto_id == producto_id)
+    if excluir_movimiento_id is not None:
+        query = query.where(Movimiento.id != excluir_movimiento_id)
+    totales = dict(session.exec(query.group_by(Movimiento.tipo)).all())
+    # Se redondea para no arrastrar imprecisiones de los decimales
+    return round(totales.get(TipoMovimiento.ENTRADA, 0) - totales.get(TipoMovimiento.SALIDA, 0), 4)
+
 @router.get("/{producto_id}/stock")
 def obtener_stock(
     producto_id: int,
@@ -55,13 +64,7 @@ def obtener_stock(
     if not session.get(Producto, producto_id):
         raise HTTPException(status_code=404, detail="Producto no encontrado")
 
-    query = select(Movimiento.tipo, func.sum(Movimiento.cantidad)).where(Movimiento.producto_id == producto_id)
-    if excluir_movimiento_id is not None:
-        query = query.where(Movimiento.id != excluir_movimiento_id)
-    totales = dict(session.exec(query.group_by(Movimiento.tipo)).all())
-    stock = totales.get(TipoMovimiento.ENTRADA, 0) - totales.get(TipoMovimiento.SALIDA, 0)
-    # Se redondea para no arrastrar imprecisiones de los decimales
-    return {"producto_id": producto_id, "stock_actual": round(stock, 4)}
+    return {"producto_id": producto_id, "stock_actual": calcular_stock(session, producto_id, excluir_movimiento_id)}
 
 # 2. CREAR (POST)
 @router.post("/", response_model=ProductoRead, dependencies=[Depends(requiere_admin)])
