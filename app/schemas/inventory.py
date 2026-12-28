@@ -150,6 +150,8 @@ class ProductoBase(SQLModel):
     nombre: str
     categoria: CategoriaProducto
     descripcion: Optional[str] = None
+    unidad: Optional[str] = None
+    stock_minimo: Optional[float] = None
 
 class ProductoCreate(ProductoBase):
     @field_validator("nombre")
@@ -158,6 +160,21 @@ class ProductoCreate(ProductoBase):
         v = v.strip()
         if not v:
             raise ValueError("El nombre es obligatorio")
+        return v
+
+    @field_validator("unidad")
+    @classmethod
+    def validar_unidad(cls, v):
+        v = (v or "").strip()
+        if len(v) > 20:
+            raise ValueError("La unidad admite hasta 20 caracteres")
+        return v or None
+
+    @field_validator("stock_minimo")
+    @classmethod
+    def validar_minimo(cls, v):
+        if v is not None and not (0 < v < math.inf):
+            raise ValueError("El stock mínimo debe ser mayor que cero")
         return v
 
 class ProductoRead(ProductoBase):

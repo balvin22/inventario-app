@@ -39,11 +39,24 @@ def bloqueo_de_arranque():
 def create_db_and_tables():
     """Crea las tablas definidas en los modelos"""
     SQLModel.metadata.create_all(engine)
-    agregar_autor_a_movimientos()
+    agregar_columnas_nuevas()
 
-def agregar_autor_a_movimientos():
-    """create_all no modifica tablas existentes: agrega movimiento.usuario_id a las bases anteriores."""
-    if "usuario_id" in {c["name"] for c in inspect(engine).get_columns("movimiento")}:
-        return
-    with engine.begin() as conexion:
-        conexion.execute(text("ALTER TABLE movimiento ADD COLUMN usuario_id INTEGER REFERENCES usuario(id)"))
+# create_all no modifica las tablas que ya existen. Aquí solo se añaden columnas que admiten vacío:
+# nunca se cambian ni se borran datos guardados
+COLUMNAS_NUEVAS = {
+    "movimiento": {"usuario_id": "INTEGER REFERENCES usuario(id)"},
+    "producto": {"unidad": "VARCHAR", "stock_minimo": "FLOAT"},
+}
+
+def agregar_columnas_nuevas():
+    inspector = inspect(engine)
+    pendientes = [
+        f"ALTER TABLE {tabla} ADD COLUMN {nombre} {tipo}"
+        for tabla, columnas in COLUMNAS_NUEVAS.items()
+        for nombre, tipo in columnas.items()
+        if nombre not in {c["name"] for c in inspector.get_columns(tabla)}
+    ]
+    if pendientes:
+        with engine.begin() as conexion:
+            for orden in pendientes:
+                conexion.execute(text(orden))

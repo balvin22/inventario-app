@@ -182,6 +182,9 @@ def create_movimientos(session: Session, n=2000):
     print(f"✅ ¡{n} Movimientos creados exitosamente!")
 
 def main():
+    # Puede borrar todo: solo se permite en la base local
+    if engine.dialect.name != "sqlite":
+        raise SystemExit("seed.py solo se puede usar con una base SQLite local. No se ha modificado nada.")
     print("==========================================")
     print("      SEEDER DE BASE DE DATOS INVENTARIO  ")
     print("==========================================")

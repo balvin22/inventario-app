@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, delete, select
 from app.core.auth import ahora_utc, get_sesion_actual, get_usuario_actual
 from app.core.config import settings
-from app.core.security import HASH_FICTICIO, generar_token, hash_token, verificar_password
+from app.core.security import HASH_FICTICIO, generar_token, hash_password, hash_token, verificar_password
 from app.db.session import get_session
 from app.models.inventory import Sesion, Usuario
-from app.schemas.usuario import LoginDatos, LoginRespuesta, UsuarioRead
+from app.schemas.usuario import CambioPassword, LoginDatos, LoginRespuesta, UsuarioRead
 
 router = APIRouter(prefix="/auth", tags=["Autenticación"])
 
@@ -58,6 +58,27 @@ def cerrar_sesion(sesion: Sesion = Depends(get_sesion_actual), session: Session 
     session.delete(sesion)
     session.commit()
     return {"mensaje": "Sesión cerrada"}
+
+@router.post("/cambiar-password")
+def cambiar_password(
+    datos: CambioPassword,
+    request: Request,
+    sesion: Sesion = Depends(get_sesion_actual),
+    session: Session = Depends(get_session)
+):
+    """Cambia la contraseña propia y cierra las demás sesiones de la cuenta."""
+    clave = (request.client.host if request.client else "", f"cambio:{sesion.usuario_id}")
+    registrar_intento(clave)
+    # 400 y no 401: la sesión sigue siendo válida
+    if not verificar_password(datos.actual, sesion.usuario.password_hash):
+        raise HTTPException(status_code=400, detail="La contraseña actual no es correcta")
+    with _lock:
+        _intentos.pop(clave, None)
+
+    sesion.usuario.password_hash = hash_password(datos.nueva)
+    session.exec(delete(Sesion).where(Sesion.usuario_id == sesion.usuario_id, Sesion.id != sesion.id))
+    session.commit()
+    return {"mensaje": "Contraseña actualizada"}
 
 @router.get("/me", response_model=UsuarioRead)
 def usuario_actual(usuario: Usuario = Depends(get_usuario_actual)):

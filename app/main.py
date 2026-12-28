@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from sqlmodel import Session, select
+from app.core import historial as _historial # noqa: F401  (activa el registro de cambios)
 from app.core.auth import get_usuario_actual
 from app.core.config import settings
 from app.core.security import hash_password
@@ -9,7 +10,7 @@ from app.models.inventory import Rol, Usuario
 from app.schemas.usuario import UsuarioCreate
 from fastapi.middleware.cors import CORSMiddleware
 # 1. Importar el router
-from app.routers import auth, periodos, productos, movimientos, reportes, rutas, usuarios
+from app.routers import auth, historial, periodos, productos, movimientos, reportes, rutas, usuarios
 
 def crear_primer_admin():
     """Crea el administrador inicial desde las variables de entorno si no hay usuarios."""
@@ -51,6 +52,7 @@ app.add_middleware(
 # 2. Incluir el router en la app
 app.include_router(auth.router)
 app.include_router(usuarios.router)
+app.include_router(historial.router)
 
 # Todo lo demás exige sesión; las acciones de administrador se marcan en cada router
 con_sesion = [Depends(get_usuario_actual)]

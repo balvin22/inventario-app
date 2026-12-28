@@ -67,13 +67,16 @@ El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMI
 - El saldo de un periodo parte del saldo final de los anteriores, ordenados por fecha de inicio.
 - Las cantidades deben ser mayores que cero. Una salida puede superar el stock: la interfaz lo advierte, pero no lo impide.
 - No se pueden borrar productos, periodos ni semanas con movimientos. Las rutas y los usuarios se desactivan.
+- Cada edición o borrado de movimientos, productos, periodos, semanas y rutas queda en el **historial**, con su autor y los valores anteriores.
+- El arranque solo crea tablas y añade columnas que admiten vacío: no modifica datos guardados.
 - Las fechas de los movimientos se guardan y se devuelven en UTC.
 
 ## 🔌 Endpoints principales
 
 | Recurso | Rutas |
 |---|---|
-| Sesión | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` |
+| Sesión | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` · `POST /auth/cambiar-password` |
+| Historial | `GET /historial` (administrador) |
 | Usuarios | `GET/POST /usuarios` · `PATCH /usuarios/{id}` |
 | Productos | `GET/POST /productos` · `PUT/DELETE /productos/{id}` · `GET /productos/stats` · `GET /productos/stock` · `GET /productos/{id}/stock` |
 | Movimientos | `GET/POST /movimientos` · `PATCH/DELETE /movimientos/{id}` · `POST /movimientos/despacho` |
@@ -109,7 +112,7 @@ La API queda en `http://127.0.0.1:8000` y la documentación en `http://127.0.0.1
 | `SESION_HORAS` | Duración de la sesión | `12` |
 | `SQL_ECHO` | Muestra las consultas SQL en consola | `false` |
 
-Para cargar datos de prueba: `pip install -r requirements-dev.txt` y luego `python seed.py`. El script escribe en la base de `DATABASE_URL` y puede borrar su contenido: no lo uses en producción.
+Para cargar datos de prueba: `pip install -r requirements-dev.txt` y luego `python seed.py`. El script puede borrar el contenido de la base, por eso solo funciona con SQLite local.
 
 > WeasyPrint necesita algunas librerías del sistema para generar PDF. Consulta su [guía de instalación](https://doc.courtbouillon.org/weasyprint/stable/first_steps.html).
 

@@ -156,13 +156,13 @@ def test_resumen_y_filtro_por_estado(admin, por_estado):
         cuerpo = admin.get("/reportes/dashboard/matrix/global", params=filtros).json()
         return cuerpo["resumen"], [f["nombre"] for f in cuerpo["data"]], cuerpo["pagination"]["total"]
 
-    resumen = {"total": 4, "disponible": 1, "agotado": 2, "negativo": 1}
+    resumen = {"total": 4, "disponible": 1, "bajo": 0, "agotado": 2, "negativo": 1}
     assert consultar()[0] == resumen
     # El resumen no cambia al elegir un estado: sirve para pasar de uno a otro
     assert consultar(estado="negativo") == (resumen, ["Papa"], 1)
     assert consultar(estado="agotado") == (resumen, ["Jabón", "Sal"], 2)
     assert consultar(estado="disponible", periodo_id=por_estado) == (resumen, ["Arroz"], 1)
-    assert consultar(categoria="grano")[0] == {"total": 2, "disponible": 1, "agotado": 1, "negativo": 0}
+    assert consultar(categoria="grano")[0] == {"total": 2, "disponible": 1, "bajo": 0, "agotado": 1, "negativo": 0}
     assert admin.get("/reportes/dashboard/matrix/global", params={"estado": "otro"}).status_code == 422
 
 

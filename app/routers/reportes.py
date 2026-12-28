@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, Query, Response, HTTPException
-from sqlalchemy import case
+from sqlalchemy import Float, and_, case, cast, null
 from sqlmodel import Session, select, func
 from app.db.session import get_session
 from openpyxl.utils import get_column_letter
@@ -21,7 +21,7 @@ from app.services.pdf_service import generar_pdf_entrega
 router = APIRouter(prefix="/reportes", tags=["Reportes e Indicadores"])
 
 # Situación del saldo de un producto
-EstadoStock = Literal["disponible", "agotado", "negativo"]
+EstadoStock = Literal["disponible", "bajo", "agotado", "negativo"]
 
 class DatosActaGlobal(BaseModel):
     folio_id: str
@@ -53,14 +53,19 @@ def consulta_productos(
     if categoria and categoria != 'all':
         query = query.where(Producto.categoria == categoria)
     if estado:
-        query = query.where(condicion_estado(saldo, estado))
+        query = query.where(condicion_estado(saldo, estado, minimo_aplicable(periodo_id)))
     return query, saldo
 
-def condicion_estado(saldo, estado: EstadoStock):
+def minimo_aplicable(periodo_id: Optional[int]):
+    """El mínimo se compara con las existencias reales, no con el saldo de un solo periodo."""
+    return cast(null(), Float) if periodo_id else Producto.stock_minimo
+
+def condicion_estado(saldo, estado: EstadoStock, minimo):
     # El margen evita que la imprecisión de los decimales cuente como saldo
     margen = 0.0001
     return {
         "disponible": saldo > margen,
+        "bajo": and_(saldo > margen, saldo <= minimo), # También cuenta como disponible
         "negativo": saldo < -margen,
         "agotado": saldo.between(-margen, margen),
     }[estado]
@@ -238,6 +243,8 @@ def reporte_matrix_global(
             "producto_id": prod.id,
             "nombre": prod.nombre,
             "categoria": prod.categoria,
+            "unidad": prod.unidad,
+            "stock_minimo": prod.stock_minimo,
             "periodos": {},
             "global": {"entradas": 0, "salidas": 0, "balance": 0} 
         }
@@ -257,10 +264,12 @@ def reporte_matrix_global(
         matrix.append(fila)
     # Cuántos productos hay en cada situación, sin aplicar el filtro de estado
     query_todos, saldo = consulta_productos(search, categoria, periodo_id)
-    todos = query_todos.with_only_columns(saldo.label("saldo")).subquery()
-    estados = ("disponible", "agotado", "negativo")
+    todos = query_todos.with_only_columns(
+        saldo.label("saldo"), minimo_aplicable(periodo_id).label("minimo")
+    ).subquery()
+    estados = ("disponible", "bajo", "agotado", "negativo")
     conteo = session.exec(select(
-        func.count(), *[func.count(case((condicion_estado(todos.c.saldo, e), 1))) for e in estados]
+        func.count(), *[func.count(case((condicion_estado(todos.c.saldo, e, todos.c.minimo), 1))) for e in estados]
     ).select_from(todos)).one()
             
     return {
@@ -372,6 +381,7 @@ def reporte_matrix_semanal(
             "producto_id": prod.id,
             "nombre": prod.nombre,
             "categoria": prod.categoria,
+            "unidad": prod.unidad,
             "semanas": {},
             "resumen": {"entradas": 0, "salidas": 0, "balance": 0},
             "rutas": {},

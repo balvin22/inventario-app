@@ -2,6 +2,7 @@ from typing import Optional
 from sqlmodel import SQLModel, Field, Relationship
 from enum import Enum
 from datetime import datetime
+from sqlalchemy import JSON, Column
 
 # --- ENUMS ---
 class CategoriaProducto(str, Enum):
@@ -59,6 +60,8 @@ class Producto(SQLModel, table=True):
     nombre: str
     categoria: CategoriaProducto 
     descripcion: Optional[str] = None
+    unidad: Optional[str] = None # Cómo se cuenta: kg, unidades, bolsas...
+    stock_minimo: Optional[float] = None # Por debajo o igual, se avisa de que está por agotarse
 
 class Movimiento(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -89,3 +92,20 @@ class Ruta(SQLModel, table=True):
     nombre: str = Field(index=True, unique=True)
     descripcion: Optional[str] = None
     activa: bool = True 
+
+class Cambio(SQLModel, table=True):
+    """Historial de ediciones y borrados. Lo escribe app/core/historial.py."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    fecha: datetime = Field(default_factory=datetime.utcnow)
+    usuario_id: Optional[int] = Field(default=None, foreign_key="usuario.id")
+    usuario: Optional[Usuario] = Relationship()
+    accion: str # editar | eliminar
+    entidad: str
+    entidad_id: int
+    titulo: str
+    antes: dict = Field(sa_column=Column(JSON, nullable=False))
+    despues: Optional[dict] = Field(default=None, sa_column=Column(JSON))
+
+    @property
+    def usuario_nombre(self) -> Optional[str]:
+        return self.usuario.nombre if self.usuario else None
