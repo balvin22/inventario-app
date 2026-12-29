@@ -27,6 +27,18 @@ def _antes_y_despues(objeto) -> tuple[dict, dict]:
             despues[columna.key] = _valor(actual)
     return antes, despues
 
+# Campo que marca el estado de cada registro, y las acciones de quitarlo y recuperarlo
+ESTADOS = {
+    "anulado_en": ("anular", "restaurar"), "desactivado_en": ("desactivar", "reactivar"),
+    "activo": ("reactivar", "desactivar"), "activa": ("reactivar", "desactivar"),
+}
+
+def _accion(despues: dict) -> str:
+    for campo, (con_valor, sin_valor) in ESTADOS.items():
+        if campo in despues:
+            return con_valor if despues[campo] else sin_valor
+    return "editar"
+
 def _titulo(session: Session, entidad: str, antes: dict) -> str:
     if entidad == "movimiento":
         producto = session.get(Producto, antes["producto_id"])
@@ -46,6 +58,6 @@ def anotar_cambios(session: Session, *_):
         with session.no_autoflush:
             titulo = _titulo(session, entidad, antes)
         session.add(Cambio(
-            usuario_id=session.info.get("usuario_id"), accion=accion, entidad=entidad, entidad_id=antes["id"],
+            usuario_id=session.info.get("usuario_id"), accion=_accion(despues) if accion == "editar" else accion, entidad=entidad, entidad_id=antes["id"],
             titulo=titulo, antes=antes, despues=despues if accion == "editar" else None,
         ))

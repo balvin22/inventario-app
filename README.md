@@ -6,7 +6,7 @@ API REST para gestionar el inventario de una bodega que despacha productos por r
 
 ## ✨ Funcionalidades
 
-- **Inicio de sesión con dos roles** (administrador y operador) y registro de quién hizo cada movimiento.
+- **Inicio de sesión con cuatro roles** (administrador, jefe de bodega, operador y consulta) y registro de quién hizo cada movimiento.
 - **Productos** por categoría (grano, galería, aseo), con estadísticas y paginación.
 - **Movimientos** de entrada y salida; las salidas registran su destino (una ruta o un tercero). La API valida cantidades, periodos y semanas, y ofrece el stock por producto.
 - **Periodos y semanas** para organizar la operación mes a mes.
@@ -49,13 +49,15 @@ seed.py          # carga datos de prueba
 
 Salvo `/` y `/auth/login`, todas las rutas exigen la cabecera `Authorization: Bearer <token>`.
 
-| Acción | Administrador | Operador |
-|---|:---:|:---:|
-| Consultar inventario y descargar reportes | ✅ | ✅ |
-| Registrar y editar movimientos | ✅ | ✅ |
-| Borrar movimientos y ajustar existencias | ✅ | — |
-| Gestionar productos, periodos, semanas y rutas | ✅ | — |
-| Gestionar usuarios | ✅ | — |
+| Acción | Administrador | Jefe de bodega | Operador | Consulta |
+|---|:---:|:---:|:---:|:---:|
+| Consultar inventario y descargar reportes | ✅ | ✅ | ✅ | ✅ |
+| Registrar movimientos y despachos | ✅ | ✅ | ✅ | — |
+| Editar movimientos | ✅ | ✅ | Los suyos, 24 horas | — |
+| Anular y restaurar movimientos, y ajustar existencias | ✅ | ✅ | — | — |
+| Gestionar productos, periodos, semanas y rutas | ✅ | ✅ | — | — |
+| Ver el historial | ✅ | ✅ | — | — |
+| Gestionar usuarios y ver el resumen de ajustes y anulaciones | ✅ | — | — | — |
 
 El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMIN_PASSWORD`, **solo si todavía no hay usuarios**. Después, las contraseñas se cambian desde la aplicación.
 
@@ -65,13 +67,14 @@ El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMI
 - **Galería:** las entradas siempre requieren semana.
 - **Aseo:** las entradas requieren semana solo si el periodo tiene semanas creadas.
 - Cada registro lleva un identificador de envío (`envio_id`): si se corta la conexión y se vuelve a enviar, no se guarda dos veces.
-- Un **ajuste** deja las existencias en lo que se contó en bodega: guarda la diferencia como un movimiento aparte, con motivo, autor y cantidad contada. Los reportes no lo mezclan con entradas ni salidas. No se edita: se elimina y se registra otro.
+- Un **ajuste** deja las existencias en lo que se contó en bodega: guarda la diferencia como un movimiento aparte, con motivo, autor y cantidad contada. Los reportes no lo mezclan con entradas ni salidas. No se edita: se anula y se registra otro.
 - Un **despacho** registra la salida de varios productos a un mismo destino: se guardan todos o ninguno.
 - El saldo de un periodo parte del saldo final de los anteriores, ordenados por fecha de inicio.
 - Las cantidades se guardan siempre en la **unidad** del producto (bolsa, libra…). Un movimiento puede combinar varios **empaques** y unidades sueltas (10 cajas × 24 + 5 cajas × 12 + 3): se guarda el total y, aparte, cómo se contó.
 - Las cantidades deben ser mayores que cero. Una salida puede superar el stock: la interfaz lo advierte, pero no lo impide.
-- No se pueden borrar productos, periodos ni semanas con movimientos. Las rutas y los usuarios se desactivan.
-- Cada edición o borrado de movimientos, productos, periodos, semanas y rutas queda en el **historial**, con su autor y los valores anteriores.
+- Los movimientos no se borran: se **anulan** con un motivo, dejan de contar en existencias y reportes, y se pueden restaurar.
+- Productos, periodos, rutas y usuarios se **desactivan** y se pueden reactivar. Un producto inactivo sigue en el inventario mientras tenga existencias. Solo se borran semanas, y sin movimientos.
+- Cada edición, anulación, desactivación o borrado de movimientos, productos, periodos, semanas y rutas queda en el **historial**, con su autor y los valores anteriores.
 - El arranque solo crea tablas y añade columnas que admiten vacío: no modifica datos guardados.
 - Las fechas de los movimientos se guardan y se devuelven en UTC.
 
@@ -80,12 +83,12 @@ El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMI
 | Recurso | Rutas |
 |---|---|
 | Sesión | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` · `POST /auth/cambiar-password` |
-| Historial | `GET /historial` (administrador) |
+| Historial | `GET /historial` · `GET /historial/resumen` (administrador) |
 | Usuarios | `GET/POST /usuarios` · `PATCH /usuarios/{id}` |
-| Productos | `GET/POST /productos` · `PUT/DELETE /productos/{id}` · `GET /productos/stats` · `GET /productos/stock` · `GET /productos/{id}/stock` |
-| Movimientos | `GET/POST /movimientos` · `PATCH/DELETE /movimientos/{id}` · `POST /movimientos/despacho` · `POST /movimientos/ajuste` |
-| Periodos | `GET/POST /periodos` · `PUT/DELETE /periodos/{id}` · `GET/POST /periodos/{id}/semanas` · `PUT/DELETE /periodos/semanas/{id}` |
-| Rutas | `GET/POST /rutas` · `PUT/DELETE /rutas/{id}` |
+| Productos | `GET/POST /productos` · `PUT /productos/{id}` · `POST /productos/{id}/desactivar` y `/reactivar` · `GET /productos/stats` · `GET /productos/stock` · `GET /productos/{id}/stock` |
+| Movimientos | `GET/POST /movimientos` · `PATCH /movimientos/{id}` · `POST /movimientos/{id}/anular` y `/restaurar` · `POST /movimientos/despacho` · `POST /movimientos/ajuste` |
+| Periodos | `GET/POST /periodos` · `PUT /periodos/{id}` · `POST /periodos/{id}/desactivar` y `/reactivar` · `GET/POST /periodos/{id}/semanas` · `PUT/DELETE /periodos/semanas/{id}` |
+| Rutas | `GET/POST /rutas` · `PUT /rutas/{id}` · `POST /rutas/{id}/desactivar` y `/reactivar` |
 | Reportes | `/reportes/inventario-paginado` · `/reportes/dashboard/matrix/global` · `/reportes/consumo-ruta` · `/reportes/exportar-excel` · `/reportes/descargar-acta-pdf` |
 
 La documentación interactiva completa queda en `/docs` (Swagger) al levantar la API.

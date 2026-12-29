@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select, update
-from app.core.auth import requiere_admin
+from app.core.auth import requiere_jefe
 from app.db.session import get_session
 from app.models.inventory import Movimiento, Ruta
 from app.schemas.inventory import RutaCreate, RutaRead
@@ -8,16 +8,18 @@ from app.schemas.inventory import RutaCreate, RutaRead
 router = APIRouter(prefix="/rutas", tags=["Catálogo de Rutas"])
 
 @router.get("/", response_model=list[RutaRead])
-def listar_rutas(session: Session = Depends(get_session)):
-    return session.exec(select(Ruta).where(Ruta.activa == True).order_by(Ruta.nombre)).all()
+def listar_rutas(todas: bool = False, session: Session = Depends(get_session)):
+    """Las activas o, si se piden todas, también las desactivadas."""
+    query = select(Ruta).order_by(Ruta.nombre)
+    return session.exec(query if todas else query.where(Ruta.activa == True)).all()
 
-@router.post("/", response_model=RutaRead, dependencies=[Depends(requiere_admin)])
+@router.post("/", response_model=RutaRead, dependencies=[Depends(requiere_jefe)])
 def crear_ruta(ruta: RutaCreate, session: Session = Depends(get_session)):
     existente = session.exec(select(Ruta).where(Ruta.nombre == ruta.nombre)).first()
     if existente and existente.activa:
         raise HTTPException(status_code=409, detail="Ya existe una ruta con ese nombre")
     if existente:
-        # Fue eliminada (soft delete): se reactiva, porque el nombre es único
+        # Estaba desactivada: se reactiva, porque el nombre es único
         existente.activa = True
         existente.descripcion = ruta.descripcion
         db_ruta = existente
@@ -28,7 +30,7 @@ def crear_ruta(ruta: RutaCreate, session: Session = Depends(get_session)):
     session.refresh(db_ruta)
     return db_ruta
 
-@router.put("/{ruta_id}", response_model=RutaRead, dependencies=[Depends(requiere_admin)])
+@router.put("/{ruta_id}", response_model=RutaRead, dependencies=[Depends(requiere_jefe)])
 def actualizar_ruta(ruta_id: int, ruta_data: RutaCreate, session: Session = Depends(get_session)):
     db_ruta = session.get(Ruta, ruta_id)
     if not db_ruta:
@@ -36,7 +38,7 @@ def actualizar_ruta(ruta_id: int, ruta_data: RutaCreate, session: Session = Depe
     
     duplicada = session.exec(select(Ruta).where(Ruta.nombre == ruta_data.nombre, Ruta.id != ruta_id)).first()
     if duplicada:
-        raise HTTPException(status_code=409, detail="Ya existe una ruta con ese nombre (activa o eliminada)")
+        raise HTTPException(status_code=409, detail="Ya existe una ruta con ese nombre (activa o desactivada)")
 
     # Los movimientos guardan el nombre de la ruta: se actualizan para conservar su historial
     if ruta_data.nombre != db_ruta.nombre:
@@ -51,14 +53,22 @@ def actualizar_ruta(ruta_id: int, ruta_data: RutaCreate, session: Session = Depe
     session.refresh(db_ruta)
     return db_ruta
 
-@router.delete("/{ruta_id}", dependencies=[Depends(requiere_admin)])
-def eliminar_ruta(ruta_id: int, session: Session = Depends(get_session)):
+# Las rutas no se eliminan: se desactivan y sus movimientos se conservan
+def cambiar_estado(session: Session, ruta_id: int, activa: bool) -> Ruta:
     db_ruta = session.get(Ruta, ruta_id)
     if not db_ruta:
         raise HTTPException(status_code=404, detail="Ruta no encontrada")
-    
-    # Soft delete
-    db_ruta.activa = False 
-    session.add(db_ruta)
+    if db_ruta.activa == activa:
+        raise HTTPException(status_code=409, detail=f"La ruta ya estaba {'activa' if activa else 'desactivada'}")
+    db_ruta.activa = activa
     session.commit()
-    return {"mensaje": "Ruta eliminada (Soft Delete)"}
+    session.refresh(db_ruta)
+    return db_ruta
+
+@router.post("/{ruta_id}/desactivar", response_model=RutaRead, dependencies=[Depends(requiere_jefe)])
+def desactivar_ruta(ruta_id: int, session: Session = Depends(get_session)):
+    return cambiar_estado(session, ruta_id, False)
+
+@router.post("/{ruta_id}/reactivar", response_model=RutaRead, dependencies=[Depends(requiere_jefe)])
+def reactivar_ruta(ruta_id: int, session: Session = Depends(get_session)):
+    return cambiar_estado(session, ruta_id, True)

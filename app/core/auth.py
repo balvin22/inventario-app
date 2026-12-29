@@ -33,7 +33,13 @@ def get_sesion_actual(
 def get_usuario_actual(sesion: Sesion = Depends(get_sesion_actual)) -> Usuario:
     return sesion.usuario
 
-def requiere_admin(usuario: Usuario = Depends(get_usuario_actual)) -> Usuario:
-    if usuario.rol != Rol.ADMIN:
-        raise HTTPException(status_code=403, detail="Esta acción requiere rol de administrador")
-    return usuario
+def requiere_rol(*roles: Rol):
+    def comprobar(usuario: Usuario = Depends(get_usuario_actual)) -> Usuario:
+        if usuario.rol not in roles:
+            raise HTTPException(status_code=403, detail="Tu rol no permite esta acción")
+        return usuario
+    return comprobar
+
+requiere_admin = requiere_rol(Rol.ADMIN)
+requiere_jefe = requiere_rol(Rol.ADMIN, Rol.JEFE)
+requiere_registro = requiere_rol(Rol.ADMIN, Rol.JEFE, Rol.OPERADOR) # Todos menos Consulta

@@ -1,15 +1,15 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, field_serializer
 from sqlalchemy.orm import joinedload
-from sqlmodel import Session, desc, select
-from app.core.auth import requiere_admin
+from sqlmodel import Session, desc, func, select
+from app.core.auth import ahora_utc, requiere_admin, requiere_jefe
 from app.core.pagination import Page, PaginationParams, paginate
 from app.db.session import get_session
-from app.models.inventory import Cambio
+from app.models.inventory import Cambio, Movimiento, Usuario
 
-router = APIRouter(prefix="/historial", tags=["Historial"], dependencies=[Depends(requiere_admin)])
+router = APIRouter(prefix="/historial", tags=["Historial"], dependencies=[Depends(requiere_jefe)])
 
 class CambioRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -33,9 +33,29 @@ class CambioRead(BaseModel):
 def listar_cambios(
     session: Session = Depends(get_session),
     pagination: PaginationParams = Depends(),
-    accion: Optional[Literal["editar", "eliminar"]] = None,
+    accion: Optional[Literal["editar", "eliminar", "anular", "restaurar", "desactivar", "reactivar"]] = None,
 ):
     query = select(Cambio).options(joinedload(Cambio.usuario))
     if accion:
         query = query.where(Cambio.accion == accion)
     return paginate(session, query.order_by(desc(Cambio.id)), pagination)
+
+
+@router.get("/resumen")
+def resumen_de_la_semana(session: Session = Depends(get_session), usuario: Usuario = Depends(requiere_admin)):
+    """Ajustes, anulaciones y desactivaciones que hicieron las demás personas en los últimos 7 días."""
+    desde = ahora_utc() - timedelta(days=7)
+    def acciones(nombre: str):
+        return select(Cambio.usuario_id, func.count()).where(
+            Cambio.fecha >= desde, Cambio.accion == nombre, Cambio.usuario_id != usuario.id
+        ).group_by(Cambio.usuario_id)
+    consultas = {
+        "ajustes": select(Movimiento.usuario_id, func.count()).where(
+            Movimiento.ajuste.is_not(None), Movimiento.registrado_en >= desde, Movimiento.usuario_id != usuario.id
+        ).group_by(Movimiento.usuario_id),
+        "anulaciones": acciones("anular"),
+        "desactivaciones": acciones("desactivar"),
+    }
+    conteos = {clave: dict(session.exec(consulta).all()) for clave, consulta in consultas.items()}
+    personas = session.exec(select(Usuario).where(Usuario.id.in_({i for c in conteos.values() for i in c})).order_by(Usuario.nombre)).all()
+    return [{"nombre": p.nombre, **{clave: conteo.get(p.id, 0) for clave, conteo in conteos.items()}} for p in personas]

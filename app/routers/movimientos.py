@@ -1,13 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import joinedload
 from sqlmodel import Session, desc, select, func
-from app.core.auth import get_usuario_actual, requiere_admin
+from app.core.auth import ahora_utc, get_usuario_actual, requiere_jefe, requiere_registro
 from app.db.session import esperar_turno, get_session
 from app.core.pagination import paginate, Page, PaginationParams
 from app.routers.productos import calcular_stock
-from app.models.inventory import Movimiento, Periodo, Producto, Semana, CategoriaProducto, TipoMovimiento, TipoDestino, Usuario
-from app.schemas.inventory import AjusteCreate, DespachoCreate, MovimientoCreate, MovimientoRead, MovimientoUpdate, MovimientoPaginated
+from app.models.inventory import VIGENTE, Movimiento, Periodo, Producto, Rol, Semana, CategoriaProducto, TipoMovimiento, TipoDestino, Usuario
+from app.schemas.inventory import AjusteCreate, AnulacionCreate, DespachoCreate, MovimientoCreate, MovimientoRead, MovimientoUpdate, MovimientoPaginated
 from typing import Optional
+from datetime import timedelta
 import math
 
 router = APIRouter(prefix="/movimientos", tags=["Movimientos"])
@@ -18,13 +19,21 @@ def entrada_requiere_semana(session: Session, categoria: CategoriaProducto, peri
         return session.exec(select(Semana.id).where(Semana.periodo_id == periodo_id)).first() is not None
     return categoria == CategoriaProducto.GALERIA
 
-def validar_periodo_y_semana(session: Session, periodo_id: int, semana_id: Optional[int]) -> None:
-    if not session.get(Periodo, periodo_id):
+def validar_periodo_y_semana(session: Session, periodo_id: int, semana_id: Optional[int], actual: Optional[int] = None) -> None:
+    """actual: el periodo que ya tiene el movimiento; se puede conservar aunque después se haya desactivado."""
+    periodo = session.get(Periodo, periodo_id)
+    if not periodo:
         raise HTTPException(status_code=404, detail="Periodo no encontrado")
+    if not periodo.activo and periodo_id != actual:
+        raise HTTPException(status_code=400, detail=f"«{periodo.nombre.strip()}» está desactivado: elige otro periodo.")
     if semana_id is not None:
         semana = session.get(Semana, semana_id)
         if not semana or semana.periodo_id != periodo_id:
             raise HTTPException(status_code=400, detail="La semana no pertenece al periodo seleccionado.")
+
+def validar_activo(producto: Producto) -> None:
+    if not producto.activo:
+        raise HTTPException(status_code=400, detail=f"«{producto.nombre.strip()}» está desactivado: no admite registros nuevos.")
 
 def validar_destino(destino_tipo: Optional[TipoDestino], ruta_nombre: Optional[str], nota_terceros: Optional[str]) -> None:
     if not destino_tipo:
@@ -39,6 +48,11 @@ def validar_empaques(cantidad: float, empaques: Optional[list]) -> None:
     en_empaques = sum(e["unidades"] * e["cantidad"] for e in empaques or [])
     if en_empaques > cantidad + 0.0001:
         raise HTTPException(status_code=400, detail="La cantidad no coincide con los empaques indicados.")
+
+def puede_corregir(usuario: Usuario, movimiento: Movimiento) -> bool:
+    """El operador corrige lo suyo mientras es reciente. Lo anterior a esta regla no tiene hora de registro."""
+    registrado = movimiento.registrado_en
+    return movimiento.usuario_id == usuario.id and registrado is not None and ahora_utc() - registrado < timedelta(hours=24)
 
 CAMPOS_ENVIO = ("fecha", "producto_id", "cantidad", "tipo", "periodo_id", "semana_id", "destino_tipo", "ruta_nombre", "nota_terceros")
 
@@ -57,7 +71,7 @@ def buscar_envio(session: Session, nuevos: list[Movimiento], campos: tuple = CAM
         )
     return guardados
 
-@router.post("/despacho")
+@router.post("/despacho", dependencies=[Depends(requiere_registro)])
 def registrar_despacho(
     despacho: DespachoCreate,
     session: Session = Depends(get_session),
@@ -68,9 +82,12 @@ def registrar_despacho(
     validar_periodo_y_semana(session, despacho.periodo_id, despacho.semana_id)
 
     ids = [i.producto_id for i in despacho.items]
-    categorias = dict(session.exec(select(Producto.id, Producto.categoria).where(Producto.id.in_(ids))).all())
+    productos = session.exec(select(Producto).where(Producto.id.in_(ids))).all()
+    categorias = {p.id: p.categoria for p in productos}
     if len(categorias) != len(ids):
         raise HTTPException(status_code=404, detail="Uno de los productos ya no existe. Actualiza la página.")
+    for producto in productos:
+        validar_activo(producto)
 
     a_ruta = despacho.destino_tipo == TipoDestino.RUTA
     comunes = {
@@ -93,7 +110,7 @@ def registrar_despacho(
         session.commit()
     return {"registrados": len(ids)}
 
-@router.post("/", response_model=MovimientoRead)
+@router.post("/", response_model=MovimientoRead, dependencies=[Depends(requiere_registro)])
 def registrar_movimiento(
     movimiento: MovimientoCreate,
     session: Session = Depends(get_session),
@@ -113,6 +130,7 @@ def registrar_movimiento(
         return guardados[0]
 
     # --- VALIDACIONES DE NEGOCIO ---
+    validar_activo(producto)
     if movimiento.tipo == TipoMovimiento.ENTRADA and not movimiento.semana_id:
         if entrada_requiere_semana(session, producto.categoria, movimiento.periodo_id):
             raise HTTPException(status_code=400, detail=f"Las entradas de {producto.categoria.name} requieren semana.")
@@ -128,7 +146,7 @@ def registrar_movimiento(
     session.refresh(db_movimiento)
     return db_movimiento
 
-@router.post("/ajuste", response_model=MovimientoRead, dependencies=[Depends(requiere_admin)])
+@router.post("/ajuste", response_model=MovimientoRead, dependencies=[Depends(requiere_jefe)])
 def registrar_ajuste(
     ajuste: AjusteCreate,
     session: Session = Depends(get_session),
@@ -172,6 +190,7 @@ def listar_movimientos(
     search: Optional[str] = None,
     tipo: Optional[TipoMovimiento] = None,
     ajuste: Optional[bool] = None, # Solo los ajustes, o todo menos los ajustes
+    anulado: Optional[bool] = None, # Solo los anulados, o solo los vigentes
     producto_id: Optional[int] = None,
     periodo_id: Optional[int] = None,
     semana_id: Optional[int] = None,
@@ -179,7 +198,7 @@ def listar_movimientos(
     destino_tipo: Optional[TipoDestino] = None
 ):
     # A. Construir la Query Base (con Join para buscar por nombre de producto)
-    query = select(Movimiento).join(Producto).options(joinedload(Movimiento.usuario))
+    query = select(Movimiento).join(Producto).options(joinedload(Movimiento.usuario), joinedload(Movimiento.anulador))
 
     # B. Aplicar Filtros Dinámicos
     if search:
@@ -188,6 +207,8 @@ def listar_movimientos(
         query = query.where(Movimiento.tipo == tipo)
     if ajuste is not None:
         query = query.where(Movimiento.ajuste.is_not(None) if ajuste else Movimiento.ajuste.is_(None))
+    if anulado is not None:
+        query = query.where(~VIGENTE if anulado else VIGENTE)
     if producto_id:
         query = query.where(Movimiento.producto_id == producto_id)
     if periodo_id:
@@ -205,26 +226,36 @@ def listar_movimientos(
     # D. ¡MAGIA! Paginar y retornar
     return paginate(session, query, pagination)
 
-@router.patch("/{movimiento_id}", response_model=MovimientoRead)
+@router.patch("/{movimiento_id}", response_model=MovimientoRead, dependencies=[Depends(requiere_registro)])
 def actualizar_movimiento(
     movimiento_id: int, 
     movimiento_data: MovimientoUpdate, 
-    session: Session = Depends(get_session)
+    session: Session = Depends(get_session),
+    usuario: Usuario = Depends(get_usuario_actual)
 ):
     db_movimiento = session.get(Movimiento, movimiento_id)
     if not db_movimiento:
         raise HTTPException(status_code=404, detail="Movimiento no encontrado")
+    if db_movimiento.anulado_en:
+        raise HTTPException(status_code=400, detail="Está anulado: restáuralo antes de editarlo.")
+    if usuario.rol == Rol.OPERADOR and not puede_corregir(usuario, db_movimiento):
+        raise HTTPException(status_code=403, detail="Solo puedes corregir lo que registraste tú en las últimas 24 horas. Pídeselo al jefe de bodega.")
     if db_movimiento.ajuste:
-        raise HTTPException(status_code=400, detail="Un ajuste no se edita: elimínalo y registra otro.")
+        raise HTTPException(status_code=400, detail="Un ajuste no se edita: anúlalo y registra otro.")
 
     update_data = movimiento_data.model_dump(exclude_unset=True)
-    if "producto_id" in update_data and not session.get(Producto, update_data["producto_id"]):
-        raise HTTPException(status_code=404, detail="Producto no encontrado")
+    if "producto_id" in update_data:
+        nuevo = session.get(Producto, update_data["producto_id"])
+        if not nuevo:
+            raise HTTPException(status_code=404, detail="Producto no encontrado")
+        if nuevo.id != db_movimiento.producto_id:
+            validar_activo(nuevo)
 
     validar_periodo_y_semana(
         session,
         update_data.get("periodo_id", db_movimiento.periodo_id),
-        update_data.get("semana_id", db_movimiento.semana_id)
+        update_data.get("semana_id", db_movimiento.semana_id),
+        actual=db_movimiento.periodo_id
     )
 
     # Si cambia la cantidad o el producto sin indicar empaques, los anteriores ya no describen lo registrado
@@ -262,12 +293,33 @@ def actualizar_movimiento(
     session.refresh(db_movimiento)
     return db_movimiento
 
-@router.delete("/{movimiento_id}", dependencies=[Depends(requiere_admin)])
-def eliminar_movimiento(movimiento_id: int, session: Session = Depends(get_session)):
-    db_movimiento = session.get(Movimiento, movimiento_id)
-    if not db_movimiento:
+def buscar_movimiento(session: Session, movimiento_id: int) -> Movimiento:
+    movimiento = session.get(Movimiento, movimiento_id)
+    if not movimiento:
         raise HTTPException(status_code=404, detail="Movimiento no encontrado")
-    
-    session.delete(db_movimiento)
+    return movimiento
+
+# Los movimientos no se eliminan: se anulan y se pueden restaurar
+@router.post("/{movimiento_id}/anular", response_model=MovimientoRead)
+def anular_movimiento(
+    movimiento_id: int, datos: AnulacionCreate,
+    session: Session = Depends(get_session), usuario: Usuario = Depends(requiere_jefe)
+):
+    movimiento = buscar_movimiento(session, movimiento_id)
+    if movimiento.anulado_en:
+        raise HTTPException(status_code=409, detail="Este movimiento ya estaba anulado")
+    movimiento.anulado_en, movimiento.anulado_por, movimiento.motivo_anulacion = ahora_utc(), usuario.id, datos.motivo
     session.commit()
-    return {"mensaje": "Movimiento eliminado correctamente"}
+    session.refresh(movimiento)
+    return movimiento
+
+@router.post("/{movimiento_id}/restaurar", response_model=MovimientoRead, dependencies=[Depends(requiere_jefe)])
+def restaurar_movimiento(movimiento_id: int, session: Session = Depends(get_session)):
+    movimiento = buscar_movimiento(session, movimiento_id)
+    if not movimiento.anulado_en:
+        raise HTTPException(status_code=409, detail="Este movimiento no está anulado")
+    # Quién lo anuló y por qué queda en el historial
+    movimiento.anulado_en = movimiento.anulado_por = movimiento.motivo_anulacion = None
+    session.commit()
+    session.refresh(movimiento)
+    return movimiento

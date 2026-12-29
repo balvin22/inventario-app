@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from sqlalchemy import func, inspect, text
 from sqlmodel import SQLModel, create_engine, select, Session
 from app.core.config import settings
+from app.models.inventory import Rol
 
 # 1. Obtenemos la URL desde nuestra configuración
 connection_string = settings.DATABASE_URL
@@ -48,6 +49,7 @@ def create_db_and_tables():
     """Crea las tablas definidas en los modelos"""
     SQLModel.metadata.create_all(engine)
     agregar_columnas_nuevas()
+    agregar_roles_nuevos()
 
 # create_all no modifica las tablas que ya existen. Aquí solo se añaden columnas que admiten vacío:
 # nunca se cambian ni se borran datos guardados
@@ -55,11 +57,13 @@ COLUMNAS_NUEVAS = {
     "movimiento": {
         "usuario_id": "INTEGER REFERENCES usuario(id)",
         "empaques": "JSON", "envio_id": "VARCHAR",
-        "ajuste": "VARCHAR", "contado": "FLOAT",
+        "ajuste": "VARCHAR", "contado": "FLOAT", "registrado_en": "TIMESTAMP",
+        "anulado_en": "TIMESTAMP", "anulado_por": "INTEGER REFERENCES usuario(id)", "motivo_anulacion": "VARCHAR",
     },
     "producto": {
         "unidad": "VARCHAR", "stock_minimo": "FLOAT",
         "contenido": "FLOAT", "contenido_medida": "VARCHAR", "empaques": "JSON",
+        "desactivado_en": "TIMESTAMP",
     },
 }
 
@@ -75,3 +79,13 @@ def agregar_columnas_nuevas():
         with engine.begin() as conexion:
             for orden in pendientes:
                 conexion.execute(text(orden))
+
+def agregar_roles_nuevos():
+    """En PostgreSQL los roles son una lista cerrada: se amplía sin tocar a los usuarios."""
+    if engine.dialect.name != "postgresql":
+        return
+    with engine.begin() as conexion:
+        existentes = set(conexion.execute(text("SELECT unnest(enum_range(NULL::rol))::text")).scalars())
+        for rol in Rol:
+            if rol.name not in existentes:
+                conexion.execute(text(f"ALTER TYPE rol ADD VALUE IF NOT EXISTS '{rol.name}'"))

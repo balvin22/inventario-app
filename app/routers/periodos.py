@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select
-from app.core.auth import requiere_admin
+from app.core.auth import requiere_jefe
 from app.db.session import get_session
 from app.models.inventory import Movimiento, Periodo, Semana
 from app.schemas.inventory import PeriodoCreate, PeriodoRead, SemanaCreate, SemanaRead
@@ -13,7 +13,7 @@ router = APIRouter(prefix="/periodos", tags=["Periodos y Semanas"])
 def listar_periodos(session: Session = Depends(get_session)):
     return session.exec(select(Periodo)).all()
 
-@router.post("/", response_model=PeriodoRead, dependencies=[Depends(requiere_admin)])
+@router.post("/", response_model=PeriodoRead, dependencies=[Depends(requiere_jefe)])
 def crear_periodo(periodo: PeriodoCreate, session: Session = Depends(get_session)):
     db_periodo = Periodo.model_validate(periodo)
     session.add(db_periodo)
@@ -21,7 +21,7 @@ def crear_periodo(periodo: PeriodoCreate, session: Session = Depends(get_session
     session.refresh(db_periodo)
     return db_periodo
 
-@router.put("/{id}", response_model=PeriodoRead, dependencies=[Depends(requiere_admin)])
+@router.put("/{id}", response_model=PeriodoRead, dependencies=[Depends(requiere_jefe)])
 def actualizar_periodo(id: int, datos: PeriodoCreate, session: Session = Depends(get_session)):
     db_obj = session.get(Periodo, id)
     if not db_obj: raise HTTPException(404, "Periodo no encontrado")
@@ -29,19 +29,23 @@ def actualizar_periodo(id: int, datos: PeriodoCreate, session: Session = Depends
     session.add(db_obj); session.commit(); session.refresh(db_obj)
     return db_obj
 
-@router.delete("/{id}", dependencies=[Depends(requiere_admin)])
-def eliminar_periodo(id: int, session: Session = Depends(get_session)):
+# Los periodos no se eliminan: se desactivan y sus movimientos se conservan
+def cambiar_estado(session: Session, id: int, activo: bool) -> Periodo:
     db_obj = session.get(Periodo, id)
     if not db_obj: raise HTTPException(404, "Periodo no encontrado")
-    if session.exec(select(Movimiento.id).where(Movimiento.periodo_id == id)).first():
-        raise HTTPException(409, "No se puede eliminar: el periodo tiene movimientos registrados")
-    # Sin movimientos, sus semanas se eliminan junto con el periodo
-    for semana in list(db_obj.semanas):
-        session.delete(semana)
-    session.flush()
-    session.refresh(db_obj)
-    session.delete(db_obj); session.commit()
-    return {"ok": True}
+    if db_obj.activo == activo:
+        raise HTTPException(409, f"El periodo ya estaba {'activo' if activo else 'desactivado'}")
+    db_obj.activo = activo
+    session.commit(); session.refresh(db_obj)
+    return db_obj
+
+@router.post("/{id}/desactivar", response_model=PeriodoRead, dependencies=[Depends(requiere_jefe)])
+def desactivar_periodo(id: int, session: Session = Depends(get_session)):
+    return cambiar_estado(session, id, False)
+
+@router.post("/{id}/reactivar", response_model=PeriodoRead, dependencies=[Depends(requiere_jefe)])
+def reactivar_periodo(id: int, session: Session = Depends(get_session)):
+    return cambiar_estado(session, id, True)
 
 # --- SEMANAS ---
 
@@ -49,7 +53,7 @@ def eliminar_periodo(id: int, session: Session = Depends(get_session)):
 def listar_semanas(periodo_id: int, session: Session = Depends(get_session)):
     return session.exec(select(Semana).where(Semana.periodo_id == periodo_id)).all()
 
-@router.post("/{periodo_id}/semanas", response_model=SemanaRead, dependencies=[Depends(requiere_admin)])
+@router.post("/{periodo_id}/semanas", response_model=SemanaRead, dependencies=[Depends(requiere_jefe)])
 def crear_semana(periodo_id: int, semana: SemanaCreate, session: Session = Depends(get_session)):
     semana.periodo_id = periodo_id
     db_semana = Semana.model_validate(semana)
@@ -57,7 +61,7 @@ def crear_semana(periodo_id: int, semana: SemanaCreate, session: Session = Depen
     return db_semana
 
 # Nota: Usamos una ruta especial para editar/borrar semanas por su ID único
-@router.put("/semanas/{semana_id}", response_model=SemanaRead, dependencies=[Depends(requiere_admin)])
+@router.put("/semanas/{semana_id}", response_model=SemanaRead, dependencies=[Depends(requiere_jefe)])
 def actualizar_semana(semana_id: int, datos: SemanaCreate, session: Session = Depends(get_session)):
     db_obj = session.get(Semana, semana_id)
     if not db_obj: raise HTTPException(404, "Semana no encontrada")
@@ -65,7 +69,7 @@ def actualizar_semana(semana_id: int, datos: SemanaCreate, session: Session = De
     session.add(db_obj); session.commit(); session.refresh(db_obj)
     return db_obj
 
-@router.delete("/semanas/{semana_id}", dependencies=[Depends(requiere_admin)])
+@router.delete("/semanas/{semana_id}", dependencies=[Depends(requiere_jefe)])
 def eliminar_semana(semana_id: int, session: Session = Depends(get_session)):
     db_obj = session.get(Semana, semana_id)
     if not db_obj: raise HTTPException(404, "Semana no encontrada")

@@ -11,27 +11,28 @@ def salida(datos):
     return datos.salida(datos.producto(), datos.periodo(), 5)
 
 
-def test_registra_quien_edita_y_solo_lo_que_cambia(admin, operador, salida):
+def test_registra_quien_edita_y_solo_lo_que_cambia(admin, jefe, salida):
     assert historial(admin) == []  # crear no genera cambios: el movimiento ya guarda su autor
     url = f"/movimientos/{salida['id']}"
-    assert operador.patch(url, json={"cantidad": 7, "ruta_nombre": "Ruta Norte"}).status_code == 200
+    assert jefe.patch(url, json={"cantidad": 7, "ruta_nombre": "Ruta Norte"}).status_code == 200
     [cambio] = historial(admin)
-    assert (cambio["accion"], cambio["entidad"], cambio["titulo"], cambio["usuario_nombre"]) == ("editar", "movimiento", "Arroz", "Ana Díaz")
+    assert (cambio["accion"], cambio["entidad"], cambio["titulo"], cambio["usuario_nombre"]) == ("editar", "movimiento", "Arroz", "Persona jefe")
     assert cambio["antes"]["cantidad"] == 5
     assert cambio["despues"] == {"cantidad": 7}
     assert cambio["fecha"].endswith("Z")
 
     # Guardar sin cambios no ensucia el historial
-    assert operador.patch(url, json={"cantidad": 7}).status_code == 200
+    assert jefe.patch(url, json={"cantidad": 7}).status_code == 200
     assert len(historial(admin)) == 1
 
 
-def test_un_borrado_conserva_el_registro_completo(admin, salida):
-    assert admin.delete(f"/movimientos/{salida['id']}").status_code == 200
+def test_un_borrado_conserva_el_registro_completo(admin, datos):
+    periodo = datos.periodo()
+    semana = datos.semana(periodo)
+    assert admin.delete(f"/periodos/semanas/{semana}").status_code == 200
     [cambio] = historial(admin, accion="eliminar")
     assert cambio["despues"] is None
-    for campo in ("id", "cantidad", "tipo", "producto_id", "periodo_id", "destino_tipo", "ruta_nombre", "usuario_id"):
-        assert cambio["antes"][campo] == salida[campo]
+    assert (cambio["antes"]["id"], cambio["antes"]["periodo_id"]) == (semana, periodo)
     assert historial(admin, accion="editar") == []
 
 
@@ -42,18 +43,19 @@ def test_si_el_cambio_se_rechaza_no_se_anota(admin, salida):
 
 def test_anota_tambien_el_catalogo(admin, datos):
     producto, periodo, ruta = datos.producto(), datos.periodo(), datos.ruta()
-    datos.semana(periodo)
+    semana = datos.semana(periodo)
     admin.put(f"/productos/{producto}", json={"nombre": "Arroz fino", "categoria": "grano"})
     admin.put(f"/rutas/{ruta}", json={"nombre": "Ruta Sur"})
-    assert admin.delete(f"/periodos/{periodo}").status_code == 200
+    assert admin.post(f"/periodos/{periodo}/desactivar").status_code == 200
+    assert admin.delete(f"/periodos/semanas/{semana}").status_code == 200
     assert {(c["accion"], c["entidad"], c["titulo"]) for c in historial(admin)} == {
         ("editar", "producto", "Arroz"), ("editar", "ruta", "Ruta Norte"),
-        ("eliminar", "periodo", "Enero"), ("eliminar", "semana", "Semana 1"),
+        ("desactivar", "periodo", "Enero"), ("eliminar", "semana", "Semana 1"),
     }
 
 
 def test_solo_el_administrador_lo_consulta_y_nadie_lo_modifica(admin, operador, anonimo, salida):
-    admin.delete(f"/movimientos/{salida['id']}")
+    admin.post(f"/movimientos/{salida['id']}/anular", json={"motivo": "Repetido"})
     assert operador.get("/historial/").status_code == 403
     assert anonimo.get("/historial/").status_code == 401
     assert admin.delete("/historial/1").status_code == 404

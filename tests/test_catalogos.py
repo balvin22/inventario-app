@@ -2,34 +2,18 @@ import pytest
 from sqlalchemy import text
 
 
-@pytest.fixture
-def en_uso(datos):
-    """Producto, periodo, semana y ruta con un movimiento asociado."""
-    datos.ruta()
+def test_solo_se_borra_una_semana_sin_movimientos(admin, datos):
     producto, periodo = datos.producto(categoria="aseo"), datos.periodo()
-    semana = datos.semana(periodo)
-    datos.salida(producto, periodo, semana_id=semana)
-    return {"productos": producto, "periodos": periodo, "periodos/semanas": semana}
+    usada, vacia = datos.semana(periodo, 1), datos.semana(periodo, 2)
+    datos.entrada(producto, periodo, semana_id=usada)
+    respuesta = admin.delete(f"/periodos/semanas/{usada}")
+    assert respuesta.status_code == 409 and "movimientos" in respuesta.json()["detail"]
+    assert admin.delete(f"/periodos/semanas/{vacia}").status_code == 200
 
 
-@pytest.mark.parametrize("recurso", ["productos", "periodos", "periodos/semanas"])
-def test_no_se_borra_lo_que_tiene_movimientos(admin, en_uso, recurso):
-    respuesta = admin.delete(f"/{recurso}/{en_uso[recurso]}")
-    assert respuesta.status_code == 409
-    assert "movimientos" in respuesta.json()["detail"]
-
-
-def test_borrar_un_periodo_sin_movimientos_borra_sus_semanas(admin, datos):
-    periodo = datos.periodo()
-    datos.semana(periodo, 1)
-    datos.semana(periodo, 2)
-    assert admin.delete(f"/periodos/{periodo}").status_code == 200
-    assert admin.get(f"/periodos/{periodo}/semanas").json() == []
-
-
-def test_borrar_producto_y_semana_sin_movimientos(admin, datos):
-    assert admin.delete(f"/productos/{datos.producto()}").status_code == 200
-    assert admin.delete(f"/periodos/semanas/{datos.semana(datos.periodo())}").status_code == 200
+@pytest.mark.parametrize("recurso", ["productos", "periodos", "rutas", "movimientos"])
+def test_lo_demas_no_se_puede_borrar(admin, recurso):
+    assert admin.delete(f"/{recurso}/1").status_code in (404, 405)
 
 
 @pytest.mark.parametrize("nombre", ["", "   "])
@@ -53,10 +37,10 @@ def test_renombrar_una_ruta_conserva_su_historial(admin, datos):
     assert total("Ruta Ñ") == 1
 
 
-def test_recrear_una_ruta_eliminada_la_reactiva(admin, datos):
+def test_recrear_una_ruta_desactivada_la_reactiva(admin, datos):
     ruta = datos.ruta()
     assert admin.post("/rutas/", json={"nombre": "Ruta Norte"}).status_code == 409
-    assert admin.delete(f"/rutas/{ruta}").status_code == 200
+    assert admin.post(f"/rutas/{ruta}/desactivar").status_code == 200
     assert admin.get("/rutas/").json() == []
     assert datos.ruta() == ruta
     assert len(admin.get("/rutas/").json()) == 1
@@ -79,11 +63,11 @@ def test_un_producto_antiguo_sin_nombre_no_rompe_el_listado(admin, datos, base_v
 
 
 def test_estadisticas_por_categoria(admin, datos):
-    assert admin.get("/productos/stats").json() == {"all": 0, "grano": 0, "galeria": 0, "aseo": 0}
+    assert admin.get("/productos/stats").json() == {"all": 0, "inactivos": 0, "grano": 0, "galeria": 0, "aseo": 0}
     datos.producto("Arroz")
     datos.producto("Lenteja")
     datos.producto("Jabón", "aseo")
-    assert admin.get("/productos/stats").json() == {"all": 3, "grano": 2, "galeria": 0, "aseo": 1}
+    assert admin.get("/productos/stats").json() == {"all": 3, "inactivos": 0, "grano": 2, "galeria": 0, "aseo": 1}
 
 
 def test_las_paginas_no_repiten_ni_omiten_filas(admin, datos):

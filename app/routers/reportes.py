@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, Query, Response, HTTPException
-from sqlalchemy import Float, and_, case, cast, null
+from sqlalchemy import Float, and_, case, cast, null, or_
 from sqlmodel import Session, select, func
 from app.core.auth import ahora_utc
 from app.core.config import settings
@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from app.core.pagination import Page
 from app.schemas.inventory import StockItem
 from app.routers.productos import calcular_stock
-from app.models.inventory import Movimiento, TipoMovimiento, Producto, Periodo, Semana, TipoDestino
+from app.models.inventory import VIGENTE, Movimiento, TipoMovimiento, Producto, Periodo, Semana, TipoDestino
 
 from app.core.unidades import equivalencia, presentacion as presentacion_escrita, redondear
 from app.services.excel_service import generar_excel_inventario
@@ -48,13 +48,17 @@ def consulta_productos(
 ):
     """Filtros comunes del tablero, el Excel y el acta. Devuelve (consulta, columna con el saldo)."""
     con_signo = case((Movimiento.tipo == TipoMovimiento.ENTRADA, Movimiento.cantidad), else_=-Movimiento.cantidad)
-    saldos = select(Movimiento.producto_id, func.sum(con_signo).label("saldo")).group_by(Movimiento.producto_id)
+    saldos = select(Movimiento.producto_id, func.sum(con_signo).label("saldo")).where(VIGENTE).group_by(Movimiento.producto_id)
     if periodo_id:
         saldos = saldos.where(Movimiento.periodo_id == periodo_id)
     saldos = saldos.subquery()
     saldo = func.coalesce(saldos.c.saldo, 0)
 
     query = select(Producto).outerjoin(saldos, saldos.c.producto_id == Producto.id)
+    # Un producto desactivado se sigue viendo mientras tenga existencias (o movimientos, si se mira un periodo)
+    query = query.where(or_(
+        Producto.desactivado_en.is_(None), saldos.c.producto_id.is_not(None) if periodo_id else func.abs(saldo) > 0.0001
+    ))
     if search:
         query = query.where(Producto.nombre.ilike(f"%{search}%"))
     if categoria and categoria != 'all':
@@ -62,6 +66,13 @@ def consulta_productos(
     if estado:
         query = query.where(condicion_estado(saldo, estado, minimo_aplicable(periodo_id)))
     return query, saldo
+
+def consulta_periodos(periodo_id: Optional[int] = None):
+    """Los periodos en orden. Uno desactivado se sigue viendo si tiene movimientos."""
+    query = select(Periodo).order_by(Periodo.fecha_inicio, Periodo.id)
+    if periodo_id:
+        return query.where(Periodo.id == periodo_id)
+    return query.where(or_(Periodo.activo == True, Periodo.id.in_(select(Movimiento.periodo_id).where(VIGENTE))))
 
 def presentacion(prod: Producto) -> dict:
     return {
@@ -92,7 +103,7 @@ def saldos_iniciales(session: Session, periodo_id: int, producto_ids: List[int])
     con_signo = case((Movimiento.tipo == TipoMovimiento.ENTRADA, Movimiento.cantidad), else_=-Movimiento.cantidad)
     return dict(session.exec(
         select(Movimiento.producto_id, func.sum(con_signo))
-        .where(Movimiento.periodo_id.in_(anteriores), Movimiento.producto_id.in_(producto_ids))
+        .where(VIGENTE, Movimiento.periodo_id.in_(anteriores), Movimiento.producto_id.in_(producto_ids))
         .group_by(Movimiento.producto_id)
     ).all())
 
@@ -108,7 +119,7 @@ def totales_por_producto_y_periodo(
     es_ajuste = Movimiento.ajuste.is_not(None)
     query = select(
         Movimiento.producto_id, Movimiento.periodo_id, Movimiento.tipo, es_ajuste, func.sum(Movimiento.cantidad)
-    ).group_by(Movimiento.producto_id, Movimiento.periodo_id, Movimiento.tipo, es_ajuste)
+    ).where(VIGENTE).group_by(Movimiento.producto_id, Movimiento.periodo_id, Movimiento.tipo, es_ajuste)
     if periodo_id:
         query = query.where(Movimiento.periodo_id == periodo_id)
     if producto_ids is not None:
@@ -149,17 +160,20 @@ def reporte_inventario_paginado(
     
     for prod in productos_pagina:
         entradas = session.exec(select(func.sum(Movimiento.cantidad)).where(
+            VIGENTE,
             Movimiento.producto_id == prod.id,
             Movimiento.tipo == TipoMovimiento.ENTRADA
         )).one() or 0
         
         salidas_rutas = session.exec(select(func.sum(Movimiento.cantidad)).where(
+            VIGENTE,
             Movimiento.producto_id == prod.id,
             Movimiento.tipo == TipoMovimiento.SALIDA,
             Movimiento.destino_tipo == TipoDestino.RUTA
         )).one() or 0
         
         salidas_terceros = session.exec(select(func.sum(Movimiento.cantidad)).where(
+            VIGENTE,
             Movimiento.producto_id == prod.id,
             Movimiento.tipo == TipoMovimiento.SALIDA,
             Movimiento.destino_tipo == TipoDestino.TERCERO
@@ -198,12 +212,14 @@ def reporte_dashboard_periodo(
     
     for prod in productos:
         query_entradas = select(func.sum(Movimiento.cantidad)).where(
+            VIGENTE,
             Movimiento.producto_id == prod.id,
             Movimiento.periodo_id == periodo_id,
             Movimiento.tipo == TipoMovimiento.ENTRADA
         )
         
         query_salidas = select(func.sum(Movimiento.cantidad)).where(
+            VIGENTE,
             Movimiento.producto_id == prod.id,
             Movimiento.periodo_id == periodo_id,
             Movimiento.tipo == TipoMovimiento.SALIDA
@@ -241,11 +257,7 @@ def reporte_matrix_global(
     estado: Optional[EstadoStock] = None
 ):
     # A. Obtener Headers (Periodos)
-    query_periodos = select(Periodo).order_by(Periodo.fecha_inicio)
-    if periodo_id:
-        query_periodos = query_periodos.where(Periodo.id == periodo_id)
-    
-    periodos = session.exec(query_periodos).all()
+    periodos = session.exec(consulta_periodos(periodo_id)).all()
     
     # B. Paginar las Filas (Productos)
     query_prod, _ = consulta_productos(search, categoria, periodo_id, estado)
@@ -268,6 +280,7 @@ def reporte_matrix_global(
             "categoria": prod.categoria,
             **presentacion(prod),
             "stock_minimo": prod.stock_minimo,
+            "activo": prod.activo,
             "periodos": {},
             "global": {}
         }
@@ -331,6 +344,7 @@ def reporte_matrix_semanal(
     primera_semana = semanas[0].numero if semanas else 1
     
     movs_periodo_todos = session.exec(select(Movimiento).where(
+        VIGENTE,
         Movimiento.periodo_id == periodo_id,
         Movimiento.tipo == TipoMovimiento.SALIDA
     )).all()
@@ -367,8 +381,13 @@ def reporte_matrix_semanal(
             })
     # -----------------------------------------------------------
     
-    # B. Paginar Productos
-    query_prod = select(Producto)
+    # B. Paginar Productos. Los desactivados, solo si tienen algo que mostrar en este periodo
+    con_signo = case((Movimiento.tipo == TipoMovimiento.ENTRADA, Movimiento.cantidad), else_=-Movimiento.cantidad)
+    query_prod = select(Producto).where(or_(
+        Producto.desactivado_en.is_(None),
+        Producto.id.in_(select(Movimiento.producto_id).where(VIGENTE, Movimiento.periodo_id == periodo_id)),
+        Producto.id.in_(select(Movimiento.producto_id).where(VIGENTE).group_by(Movimiento.producto_id).having(func.abs(func.sum(con_signo)) > 0.0001)),
+    ))
     total_count = session.exec(select(func.count()).select_from(query_prod.subquery())).one()
     total_pages = math.ceil(total_count / limit)
     offset = (page - 1) * limit
@@ -381,6 +400,7 @@ def reporte_matrix_semanal(
     # Obtener todas las rutas únicas del periodo para el header
     rutas_periodo = session.exec(
         select(Movimiento.ruta_nombre).where(
+            VIGENTE,
             Movimiento.periodo_id == periodo_id,
             Movimiento.destino_tipo == TipoDestino.RUTA,
             Movimiento.ruta_nombre.isnot(None)
@@ -389,6 +409,7 @@ def reporte_matrix_semanal(
     
     terceros_periodo = session.exec(
         select(Movimiento.nota_terceros).where(
+            VIGENTE,
             Movimiento.periodo_id == periodo_id,
             Movimiento.destino_tipo == TipoDestino.TERCERO,
             Movimiento.nota_terceros.isnot(None)
@@ -398,6 +419,7 @@ def reporte_matrix_semanal(
     movs_por_producto = {p.id: [] for p in productos_pagina}
     iniciales = saldos_iniciales(session, periodo_id, list(movs_por_producto))
     for m in session.exec(select(Movimiento).where(
+        VIGENTE,
         Movimiento.periodo_id == periodo_id,
         Movimiento.producto_id.in_(list(movs_por_producto))
     ).order_by(Movimiento.id)).all():
@@ -409,6 +431,7 @@ def reporte_matrix_semanal(
             "nombre": prod.nombre,
             "categoria": prod.categoria,
             **presentacion(prod),
+            "activo": prod.activo,
             "semanas": {},
             "resumen": {"entradas": 0, "salidas": 0, "balance": 0},
             "rutas": {},
@@ -490,6 +513,7 @@ def reporte_consumo_ruta(
 ):
     query = select(Movimiento.producto_id, func.sum(Movimiento.cantidad).label("total_gastado"))\
         .where(
+            VIGENTE,
             Movimiento.tipo == TipoMovimiento.SALIDA,
             Movimiento.ruta_nombre == ruta_nombre,
             Movimiento.periodo_id == periodo_id
@@ -531,10 +555,7 @@ def describir_saldo(saldo: float, prod: Producto, si_es_negativo: str) -> str:
 
 def preparar_reporte(session: Session, search: Optional[str], categoria: Optional[str], periodo_id: Optional[int], estado: Optional[EstadoStock]) -> dict:
     """Lo que muestran el Excel y el acta: todos los productos que cumplen los filtros, sin paginar."""
-    query_periodos = select(Periodo).order_by(Periodo.fecha_inicio, Periodo.id)
-    if periodo_id:
-        query_periodos = query_periodos.where(Periodo.id == periodo_id)
-    periodos = [{"id": p.id, "nombre": p.nombre.strip()} for p in session.exec(query_periodos).all()]
+    periodos = [{"id": p.id, "nombre": p.nombre.strip()} for p in session.exec(consulta_periodos(periodo_id)).all()]
     query, _ = consulta_productos(search, categoria, periodo_id, estado)
     totales = totales_por_producto_y_periodo(session, periodo_id)
 
@@ -548,7 +569,7 @@ def preparar_reporte(session: Session, search: Optional[str], categoria: Optiona
         saldo = redondear(entradas - salidas + ajustes)
         filas.append({
             "ref": prod.id,
-            "producto": " ".join(prod.nombre.split()),
+            "producto": " ".join(prod.nombre.split()) + ("" if prod.activo else " (inactivo)"),
             "categoria": CATEGORIAS[prod.categoria.value],
             "presentacion": presentacion_escrita(prod),
             "entradas": entradas, "salidas": salidas, "ajustes": ajustes, "saldo": saldo,

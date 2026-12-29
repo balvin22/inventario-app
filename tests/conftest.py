@@ -78,6 +78,22 @@ def operador(admin):
     return iniciar_sesion("ana", "clave-ana-1")
 
 
+def crear_usuario(admin, rol):
+    clave = f"clave-{rol}-1"
+    assert admin.post("/usuarios/", json={"usuario": rol, "nombre": f"Persona {rol}", "password": clave, "rol": rol}).status_code == 200
+    return iniciar_sesion(rol, clave)
+
+
+@pytest.fixture
+def jefe(admin):
+    return crear_usuario(admin, "jefe")
+
+
+@pytest.fixture
+def consulta(admin):
+    return crear_usuario(admin, "consulta")
+
+
 class Datos:
     """Atajos para crear datos a través de la API."""
 
