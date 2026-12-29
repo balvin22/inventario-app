@@ -58,10 +58,12 @@ COLUMNAS_NUEVAS = {
         "usuario_id": "INTEGER REFERENCES usuario(id)",
         "empaques": "JSON", "envio_id": "VARCHAR",
         "ajuste": "VARCHAR", "contado": "FLOAT", "registrado_en": "TIMESTAMP",
+        "anulado_en": "TIMESTAMP", "anulado_por": "INTEGER REFERENCES usuario(id)", "motivo_anulacion": "VARCHAR",
     },
     "producto": {
         "unidad": "VARCHAR", "stock_minimo": "FLOAT",
         "contenido": "FLOAT", "contenido_medida": "VARCHAR", "empaques": "JSON",
+        "desactivado_en": "TIMESTAMP",
     },
 }
 

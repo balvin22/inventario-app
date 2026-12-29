@@ -1,11 +1,12 @@
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import case
 from sqlmodel import Session, select, func
-from app.core.auth import requiere_jefe
+from app.core.auth import ahora_utc, requiere_jefe
 from app.db.session import get_session
 from app.core.pagination import paginate, Page, PaginationParams
 from typing import Optional
-from app.models.inventory import Movimiento, Producto, CategoriaProducto, TipoMovimiento
+from app.models.inventory import VIGENTE, Movimiento, Producto, CategoriaProducto, TipoMovimiento
 from app.schemas.inventory import ProductoCreate, ProductoRead
 
 router = APIRouter(prefix="/productos", tags=["Productos"])
@@ -16,7 +17,8 @@ def listar_productos(
     session: Session = Depends(get_session),
     pagination: PaginationParams = Depends(),
     search: Optional[str] = None,
-    categoria: Optional[CategoriaProducto] = None # <--- Recibimos el parámetro
+    categoria: Optional[CategoriaProducto] = None, # <--- Recibimos el parámetro
+    activo: Optional[bool] = None # Sin indicarlo, todos: las listas necesitan también los nombres antiguos
 ):
     query = select(Producto)
     
@@ -24,6 +26,9 @@ def listar_productos(
     if search:
         query = query.where(Producto.nombre.ilike(f"%{search}%"))
         
+    if activo is not None:
+        query = query.where(Producto.desactivado_en.is_(None) if activo else Producto.desactivado_en.is_not(None))
+
     # 2. CORRECCIÓN: Filtro por categoría (Faltaba esto)
     if categoria:
         query = query.where(Producto.categoria == categoria)
@@ -34,20 +39,21 @@ def listar_productos(
 @router.get("/stats")
 def obtener_estadisticas(session: Session = Depends(get_session)):
     conteo = dict(session.exec(
-        select(Producto.categoria, func.count(Producto.id)).group_by(Producto.categoria)
+        select(Producto.categoria, func.count(Producto.id)).where(Producto.desactivado_en.is_(None)).group_by(Producto.categoria)
     ).all())
-    return {"all": sum(conteo.values()), **{c.value: conteo.get(c, 0) for c in CategoriaProducto}}
+    inactivos = session.exec(select(func.count(Producto.id)).where(Producto.desactivado_en.is_not(None))).one()
+    return {"all": sum(conteo.values()), "inactivos": inactivos, **{c.value: conteo.get(c, 0) for c in CategoriaProducto}}
 
 @router.get("/stock")
 def obtener_stock_de_todos(session: Session = Depends(get_session)):
     """Stock actual por producto: {producto_id: stock}. Los que no tienen movimientos no aparecen."""
     con_signo = case((Movimiento.tipo == TipoMovimiento.ENTRADA, Movimiento.cantidad), else_=-Movimiento.cantidad)
-    saldos = session.exec(select(Movimiento.producto_id, func.sum(con_signo)).group_by(Movimiento.producto_id)).all()
+    saldos = session.exec(select(Movimiento.producto_id, func.sum(con_signo)).where(VIGENTE).group_by(Movimiento.producto_id)).all()
     return {producto_id: round(saldo, 4) for producto_id, saldo in saldos}
 
 def calcular_stock(session: Session, producto_id: int, excluir_movimiento_id: Optional[int] = None) -> float:
     """Existencias sumando todos los periodos."""
-    query = select(Movimiento.tipo, func.sum(Movimiento.cantidad)).where(Movimiento.producto_id == producto_id)
+    query = select(Movimiento.tipo, func.sum(Movimiento.cantidad)).where(Movimiento.producto_id == producto_id, VIGENTE)
     if excluir_movimiento_id is not None:
         query = query.where(Movimiento.id != excluir_movimiento_id)
     totales = dict(session.exec(query.group_by(Movimiento.tipo)).all())
@@ -95,16 +101,22 @@ def actualizar_producto(producto_id: int, datos_nuevos: ProductoCreate, session:
     session.refresh(db_producto)
     return db_producto
 
-# 4. ELIMINAR (DELETE) - NUEVO
-@router.delete("/{producto_id}", dependencies=[Depends(requiere_jefe)])
-def eliminar_producto(producto_id: int, session: Session = Depends(get_session)):
-    db_producto = session.get(Producto, producto_id)
-    if not db_producto:
+# 4. DESACTIVAR Y REACTIVAR. Los productos no se eliminan: así se conservan sus movimientos y reportes
+def cambiar_estado(session: Session, producto_id: int, desactivado_en: Optional[datetime]) -> Producto:
+    producto = session.get(Producto, producto_id)
+    if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
-    
-    if session.exec(select(Movimiento.id).where(Movimiento.producto_id == producto_id)).first():
-        raise HTTPException(status_code=409, detail="No se puede eliminar: el producto tiene movimientos registrados")
-
-    session.delete(db_producto)
+    if producto.activo == (desactivado_en is None):
+        raise HTTPException(status_code=409, detail=f"El producto ya estaba {'activo' if producto.activo else 'desactivado'}")
+    producto.desactivado_en = desactivado_en
     session.commit()
-    return {"mensaje": "Producto eliminado correctamente"}
+    session.refresh(producto)
+    return producto
+
+@router.post("/{producto_id}/desactivar", response_model=ProductoRead, dependencies=[Depends(requiere_jefe)])
+def desactivar_producto(producto_id: int, session: Session = Depends(get_session)):
+    return cambiar_estado(session, producto_id, ahora_utc())
+
+@router.post("/{producto_id}/reactivar", response_model=ProductoRead, dependencies=[Depends(requiere_jefe)])
+def reactivar_producto(producto_id: int, session: Session = Depends(get_session)):
+    return cambiar_estado(session, producto_id, None)

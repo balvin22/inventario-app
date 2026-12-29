@@ -29,19 +29,23 @@ def actualizar_periodo(id: int, datos: PeriodoCreate, session: Session = Depends
     session.add(db_obj); session.commit(); session.refresh(db_obj)
     return db_obj
 
-@router.delete("/{id}", dependencies=[Depends(requiere_jefe)])
-def eliminar_periodo(id: int, session: Session = Depends(get_session)):
+# Los periodos no se eliminan: se desactivan y sus movimientos se conservan
+def cambiar_estado(session: Session, id: int, activo: bool) -> Periodo:
     db_obj = session.get(Periodo, id)
     if not db_obj: raise HTTPException(404, "Periodo no encontrado")
-    if session.exec(select(Movimiento.id).where(Movimiento.periodo_id == id)).first():
-        raise HTTPException(409, "No se puede eliminar: el periodo tiene movimientos registrados")
-    # Sin movimientos, sus semanas se eliminan junto con el periodo
-    for semana in list(db_obj.semanas):
-        session.delete(semana)
-    session.flush()
-    session.refresh(db_obj)
-    session.delete(db_obj); session.commit()
-    return {"ok": True}
+    if db_obj.activo == activo:
+        raise HTTPException(409, f"El periodo ya estaba {'activo' if activo else 'desactivado'}")
+    db_obj.activo = activo
+    session.commit(); session.refresh(db_obj)
+    return db_obj
+
+@router.post("/{id}/desactivar", response_model=PeriodoRead, dependencies=[Depends(requiere_jefe)])
+def desactivar_periodo(id: int, session: Session = Depends(get_session)):
+    return cambiar_estado(session, id, False)
+
+@router.post("/{id}/reactivar", response_model=PeriodoRead, dependencies=[Depends(requiere_jefe)])
+def reactivar_periodo(id: int, session: Session = Depends(get_session)):
+    return cambiar_estado(session, id, True)
 
 # --- SEMANAS ---
 

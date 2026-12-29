@@ -13,13 +13,16 @@ PUBLICAS = {("GET", "/"), ("POST", "/auth/login")}
 # Toda ruta nueva exige sesión; si además depende del rol, se agrega aquí
 SOLO_JEFATURA = {
     ("GET", "/historial/"),
-    ("DELETE", "/movimientos/{movimiento_id}"),
+    ("POST", "/movimientos/{movimiento_id}/anular"), ("POST", "/movimientos/{movimiento_id}/restaurar"),
     ("POST", "/movimientos/ajuste"),
-    ("POST", "/productos/"), ("PUT", "/productos/{producto_id}"), ("DELETE", "/productos/{producto_id}"),
-    ("POST", "/periodos/"), ("PUT", "/periodos/{id}"), ("DELETE", "/periodos/{id}"),
+    ("POST", "/productos/"), ("PUT", "/productos/{producto_id}"), 
+    ("POST", "/productos/{producto_id}/desactivar"), ("POST", "/productos/{producto_id}/reactivar"),
+    ("POST", "/periodos/"), ("PUT", "/periodos/{id}"), 
+    ("POST", "/periodos/{id}/desactivar"), ("POST", "/periodos/{id}/reactivar"),
     ("POST", "/periodos/{periodo_id}/semanas"),
     ("PUT", "/periodos/semanas/{semana_id}"), ("DELETE", "/periodos/semanas/{semana_id}"),
-    ("POST", "/rutas/"), ("PUT", "/rutas/{ruta_id}"), ("DELETE", "/rutas/{ruta_id}"),
+    ("POST", "/rutas/"), ("PUT", "/rutas/{ruta_id}"), 
+    ("POST", "/rutas/{ruta_id}/desactivar"), ("POST", "/rutas/{ruta_id}/reactivar"),
 }
 SOLO_ADMIN = {("GET", "/usuarios/"), ("POST", "/usuarios/"), ("PATCH", "/usuarios/{usuario_id}"), ("GET", "/historial/resumen")}
 REGISTRAR = {("POST", "/movimientos/"), ("POST", "/movimientos/despacho"), ("PATCH", "/movimientos/{movimiento_id}")}
@@ -50,13 +53,13 @@ def test_acciones_prohibidas_por_rol(request, rol, prohibidas):
     assert rutas_con_estado(request.getfixturevalue(rol), 403, RUTAS - {("POST", "/auth/logout")}) == prohibidas
 
 
-def test_el_operador_registra_y_edita_pero_no_borra(datos, operador):
+def test_el_operador_registra_y_edita_pero_no_anula(datos, operador):
     producto, periodo = datos.producto(), datos.periodo()
     mov = operador.post("/movimientos/", json={
         "producto_id": producto, "periodo_id": periodo, "cantidad": 5, "tipo": "entrada"
     }).json()
     assert operador.patch(f"/movimientos/{mov['id']}", json={"cantidad": 6}).status_code == 200
-    assert operador.delete(f"/movimientos/{mov['id']}").status_code == 403
+    assert operador.post(f"/movimientos/{mov['id']}/anular", json={"motivo": "Repetido"}).status_code == 403
 
 
 def test_el_operador_solo_corrige_lo_suyo_y_reciente(admin, jefe, operador, datos, base_vacia):
@@ -74,15 +77,20 @@ def test_el_operador_solo_corrige_lo_suyo_y_reciente(admin, jefe, operador, dato
         assert (editar(operador, propio["id"]), editar(jefe, propio["id"])) == (403, 200)
 
 
-def test_el_administrador_ve_lo_que_ajustan_y_eliminan_los_demas(admin, jefe, datos):
+def test_el_administrador_ve_lo_que_ajustan_y_anulan_los_demas(admin, jefe, datos):
     producto, periodo, ruta = datos.producto(), datos.periodo(), datos.ruta()
     entrada = datos.entrada(producto, periodo, 10)["id"]
     ajuste = {"producto_id": producto, "periodo_id": periodo, "contado": 8, "esperado": 10}
     assert admin.get("/historial/resumen").json() == []
     assert jefe.post("/movimientos/ajuste", json=ajuste).status_code == 200
-    assert jefe.delete(f"/movimientos/{entrada}").status_code == 200
+    assert jefe.post(f"/movimientos/{entrada}/anular", json={"motivo": "Repetido"}).status_code == 200
     assert jefe.put(f"/rutas/{ruta}", json={"nombre": "Ruta Sur"}).status_code == 200  # editar no cuenta
-    assert jefe.delete(f"/rutas/{ruta}").status_code == 200
+    assert jefe.post(f"/rutas/{ruta}/desactivar").status_code == 200
     # Lo que hace quien consulta no se le avisa a sí mismo
     assert admin.post("/movimientos/ajuste", json={**ajuste, "contado": 3, "esperado": -2}).status_code == 200
-    assert admin.get("/historial/resumen").json() == [{"nombre": "Persona jefe", "ajustes": 1, "eliminaciones": 2}]
+    assert admin.get("/historial/resumen").json() == [{"nombre": "Persona jefe", "ajustes": 1, "anulaciones": 1, "desactivaciones": 1}]
+
+
+def test_solo_se_eliminan_las_semanas():
+    """Todo lo demás se anula o se desactiva, para no perder información."""
+    assert {ruta for metodo, ruta in RUTAS if metodo == "DELETE"} == {"/periodos/semanas/{semana_id}"}

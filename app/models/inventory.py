@@ -68,6 +68,11 @@ class Producto(SQLModel, table=True):
     # Formas en que puede venir: [{"nombre": "caja", "unidades": 24}, ...]. La primera es la habitual
     empaques: Optional[list] = Field(default=None, sa_column=Column(JSON(none_as_null=True)))
     stock_minimo: Optional[float] = None # Por debajo o igual, se avisa de que está por agotarse
+    desactivado_en: Optional[datetime] = None # Con fecha: no se ofrece en registros nuevos
+
+    @property
+    def activo(self) -> bool:
+        return self.desactivado_en is None
 
 class Movimiento(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -82,7 +87,13 @@ class Movimiento(SQLModel, table=True):
     
     # Quién lo registró (vacío en los movimientos anteriores a la autenticación)
     usuario_id: Optional[int] = Field(default=None, foreign_key="usuario.id")
-    usuario: Optional[Usuario] = Relationship()
+    usuario: Optional[Usuario] = Relationship(sa_relationship_kwargs={"foreign_keys": "Movimiento.usuario_id"})
+
+    # Un movimiento anulado se conserva, pero no cuenta en las existencias ni en los reportes
+    anulado_en: Optional[datetime] = None
+    anulado_por: Optional[int] = Field(default=None, foreign_key="usuario.id")
+    anulador: Optional[Usuario] = Relationship(sa_relationship_kwargs={"foreign_keys": "Movimiento.anulado_por"})
+    motivo_anulacion: Optional[str] = None
 
     # Cómo se contó, si fue por empaques: [{"nombre": "caja", "unidades": 24, "cantidad": 10}, ...].
     # "cantidad" siempre es el total en unidades, sueltas incluidas.
@@ -108,6 +119,13 @@ class Movimiento(SQLModel, table=True):
     def usuario_nombre(self) -> Optional[str]:
         return self.usuario.nombre if self.usuario else None
 
+    @property
+    def anulado_por_nombre(self) -> Optional[str]:
+        return self.anulador.nombre if self.anulador else None
+
+# Toda suma de cantidades debe llevar esta condición
+VIGENTE = Movimiento.anulado_en.is_(None)
+
 class Ruta(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     nombre: str = Field(index=True, unique=True)
@@ -120,7 +138,7 @@ class Cambio(SQLModel, table=True):
     fecha: datetime = Field(default_factory=datetime.utcnow)
     usuario_id: Optional[int] = Field(default=None, foreign_key="usuario.id")
     usuario: Optional[Usuario] = Relationship()
-    accion: str # editar | eliminar
+    accion: str # editar | eliminar | anular | restaurar | desactivar | reactivar
     entidad: str
     entidad_id: int
     titulo: str

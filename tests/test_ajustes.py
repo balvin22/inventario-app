@@ -65,7 +65,7 @@ def test_solo_la_administracion_ajusta_y_no_se_edita(admin, operador, base):
     assert ajustar(operador, base).status_code == 403
     ajuste = ajustar(admin, base).json()["id"]
     assert admin.patch(f"/movimientos/{ajuste}", json={"cantidad": 1}).status_code == 400
-    assert admin.delete(f"/movimientos/{ajuste}").status_code == 200
+    assert admin.post(f"/movimientos/{ajuste}/anular", json={"motivo": "Mal contado"}).status_code == 200
     assert stock(admin, base) == 70
     antes = admin.get("/historial/").json()["data"][0]["antes"]
     assert (antes["ajuste"], antes["contado"]) == ("dano", 64.5)

@@ -138,6 +138,17 @@ class AjusteCreate(ConEnvio):
             raise ValueError("Lo contado no puede ser menor que cero")
         return v
 
+class AnulacionCreate(SQLModel):
+    motivo: str
+
+    @field_validator("motivo")
+    @classmethod
+    def validar_motivo(cls, v):
+        v = v.strip()
+        if not 3 <= len(v) <= 200:
+            raise ValueError("Escribe el motivo (entre 3 y 200 caracteres)")
+        return v
+
 class MovimientoUpdate(ConEmpaques):
     fecha: Optional[datetime] = None
     producto_id: Optional[int] = None
@@ -175,10 +186,13 @@ class MovimientoRead(MovimientoBase):
     ajuste: Optional[str] = None
     contado: Optional[float] = None
     registrado_en: Optional[datetime] = None
+    anulado_en: Optional[datetime] = None
+    anulado_por_nombre: Optional[str] = None
+    motivo_anulacion: Optional[str] = None
     # Opcional: Agregar nombre del producto para evitar joins extras en frontend
     # producto_nombre: Optional[str] = None 
 
-    @field_serializer("fecha", "registrado_en")
+    @field_serializer("fecha", "registrado_en", "anulado_en")
     def fecha_en_utc(self, v: Optional[datetime]) -> Optional[str]:
         # Se indica la zona (UTC) para que el navegador la convierta a la hora local
         return v and v.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
@@ -269,6 +283,7 @@ class ProductoCreate(ProductoBase):
 
 class ProductoRead(ProductoBase):
     id: int
+    activo: bool
 
 # --- RUTAS ---
 class RutaCreate(SQLModel):
