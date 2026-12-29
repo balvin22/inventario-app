@@ -11,18 +11,18 @@ def salida(datos):
     return datos.salida(datos.producto(), datos.periodo(), 5)
 
 
-def test_registra_quien_edita_y_solo_lo_que_cambia(admin, operador, salida):
+def test_registra_quien_edita_y_solo_lo_que_cambia(admin, jefe, salida):
     assert historial(admin) == []  # crear no genera cambios: el movimiento ya guarda su autor
     url = f"/movimientos/{salida['id']}"
-    assert operador.patch(url, json={"cantidad": 7, "ruta_nombre": "Ruta Norte"}).status_code == 200
+    assert jefe.patch(url, json={"cantidad": 7, "ruta_nombre": "Ruta Norte"}).status_code == 200
     [cambio] = historial(admin)
-    assert (cambio["accion"], cambio["entidad"], cambio["titulo"], cambio["usuario_nombre"]) == ("editar", "movimiento", "Arroz", "Ana Díaz")
+    assert (cambio["accion"], cambio["entidad"], cambio["titulo"], cambio["usuario_nombre"]) == ("editar", "movimiento", "Arroz", "Persona jefe")
     assert cambio["antes"]["cantidad"] == 5
     assert cambio["despues"] == {"cantidad": 7}
     assert cambio["fecha"].endswith("Z")
 
     # Guardar sin cambios no ensucia el historial
-    assert operador.patch(url, json={"cantidad": 7}).status_code == 200
+    assert jefe.patch(url, json={"cantidad": 7}).status_code == 200
     assert len(historial(admin)) == 1
 
 

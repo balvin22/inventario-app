@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import case
 from sqlmodel import Session, select, func
-from app.core.auth import requiere_admin
+from app.core.auth import requiere_jefe
 from app.db.session import get_session
 from app.core.pagination import paginate, Page, PaginationParams
 from typing import Optional
@@ -67,7 +67,7 @@ def obtener_stock(
     return {"producto_id": producto_id, "stock_actual": calcular_stock(session, producto_id, excluir_movimiento_id)}
 
 # 2. CREAR (POST)
-@router.post("/", response_model=ProductoRead, dependencies=[Depends(requiere_admin)])
+@router.post("/", response_model=ProductoRead, dependencies=[Depends(requiere_jefe)])
 def crear_producto(producto: ProductoCreate, session: Session = Depends(get_session)):
     db_producto = Producto.model_validate(producto.model_dump())
     session.add(db_producto)
@@ -76,7 +76,7 @@ def crear_producto(producto: ProductoCreate, session: Session = Depends(get_sess
     return db_producto
 
 # 3. ACTUALIZAR (PUT) - NUEVO
-@router.put("/{producto_id}", response_model=ProductoRead, dependencies=[Depends(requiere_admin)])
+@router.put("/{producto_id}", response_model=ProductoRead, dependencies=[Depends(requiere_jefe)])
 def actualizar_producto(producto_id: int, datos_nuevos: ProductoCreate, session: Session = Depends(get_session)):
     db_producto = session.get(Producto, producto_id)
     if not db_producto:
@@ -96,7 +96,7 @@ def actualizar_producto(producto_id: int, datos_nuevos: ProductoCreate, session:
     return db_producto
 
 # 4. ELIMINAR (DELETE) - NUEVO
-@router.delete("/{producto_id}", dependencies=[Depends(requiere_admin)])
+@router.delete("/{producto_id}", dependencies=[Depends(requiere_jefe)])
 def eliminar_producto(producto_id: int, session: Session = Depends(get_session)):
     db_producto = session.get(Producto, producto_id)
     if not db_producto:

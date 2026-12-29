@@ -7,7 +7,7 @@ from sqlalchemy import inspect, text
 from sqlmodel import SQLModel
 
 from app.main import app
-from tests.conftest import ADMIN_PASSWORD
+from tests.conftest import ADMIN_PASSWORD, iniciar_sesion
 
 
 def test_actualiza_una_base_anterior_sin_perder_datos(base_vacia):
@@ -64,3 +64,17 @@ def test_se_recupera_si_la_base_cierra_la_conexion(admin, base_vacia):
             "WHERE datname = current_database() AND pid <> pg_backend_pid()"
         ))
     assert admin.get("/productos/").status_code == 200
+
+
+def test_amplia_los_roles_de_una_base_anterior(base_vacia):
+    """La base publicada solo conocía ADMIN y OPERADOR."""
+    if base_vacia.dialect.name != "postgresql":
+        pytest.skip("Solo aplica a PostgreSQL")
+    with base_vacia.begin() as conexion:
+        conexion.execute(text("DROP TYPE IF EXISTS rol"))
+        conexion.execute(text("CREATE TYPE rol AS ENUM ('ADMIN', 'OPERADOR')"))
+    for _ in range(2):
+        with TestClient(app):
+            pass
+    datos = {"usuario": "jefa", "nombre": "Jefa", "password": "clave-jefa-1", "rol": "jefe"}
+    assert iniciar_sesion("admin", ADMIN_PASSWORD).post("/usuarios/", json=datos).json()["rol"] == "jefe"

@@ -20,7 +20,9 @@ class TipoDestino(str, Enum):
 
 class Rol(str, Enum):
     ADMIN = "admin"
+    JEFE = "jefe" # Jefe de bodega: todo menos los usuarios
     OPERADOR = "operador"
+    CONSULTA = "consulta" # Solo ve y descarga
 
 # --- TABLAS (MODELOS) ---
 
@@ -90,6 +92,9 @@ class Movimiento(SQLModel, table=True):
     # Solo en los ajustes de existencias: el motivo y lo que se contó en bodega. La cantidad es la diferencia
     ajuste: Optional[str] = None
     contado: Optional[float] = None
+
+    # Cuándo se anotó (UTC). La fecha del movimiento la escribe la persona; esta, no
+    registrado_en: Optional[datetime] = Field(default_factory=datetime.utcnow)
 
     # Identifica el envío del formulario: si se repite por un corte de conexión, no se registra dos veces
     envio_id: Optional[str] = None

@@ -174,13 +174,14 @@ class MovimientoRead(MovimientoBase):
     usuario_nombre: Optional[str] = None
     ajuste: Optional[str] = None
     contado: Optional[float] = None
+    registrado_en: Optional[datetime] = None
     # Opcional: Agregar nombre del producto para evitar joins extras en frontend
     # producto_nombre: Optional[str] = None 
 
-    @field_serializer("fecha")
-    def fecha_en_utc(self, v: datetime) -> str:
+    @field_serializer("fecha", "registrado_en")
+    def fecha_en_utc(self, v: Optional[datetime]) -> Optional[str]:
         # Se indica la zona (UTC) para que el navegador la convierta a la hora local
-        return v.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
+        return v and v.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
 
 # --- NUEVO: SCHEMA DE PAGINACIÓN ---
 # Esto es lo que devolveremos al frontend

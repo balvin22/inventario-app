@@ -1,11 +1,17 @@
 import re
+from datetime import timedelta
+
+import pytest
+from sqlmodel import Session, update
 
 from app.main import app
+from app.models.inventory import Movimiento
+from app.core.auth import ahora_utc
 
 PUBLICAS = {("GET", "/"), ("POST", "/auth/login")}
 
-# Toda ruta nueva exige sesión; si además es solo para administradores, se agrega aquí
-SOLO_ADMIN = {
+# Toda ruta nueva exige sesión; si además depende del rol, se agrega aquí
+SOLO_JEFATURA = {
     ("GET", "/historial/"),
     ("DELETE", "/movimientos/{movimiento_id}"),
     ("POST", "/movimientos/ajuste"),
@@ -14,8 +20,9 @@ SOLO_ADMIN = {
     ("POST", "/periodos/{periodo_id}/semanas"),
     ("PUT", "/periodos/semanas/{semana_id}"), ("DELETE", "/periodos/semanas/{semana_id}"),
     ("POST", "/rutas/"), ("PUT", "/rutas/{ruta_id}"), ("DELETE", "/rutas/{ruta_id}"),
-    ("GET", "/usuarios/"), ("POST", "/usuarios/"), ("PATCH", "/usuarios/{usuario_id}"),
 }
+SOLO_ADMIN = {("GET", "/usuarios/"), ("POST", "/usuarios/"), ("PATCH", "/usuarios/{usuario_id}"), ("GET", "/historial/resumen")}
+REGISTRAR = {("POST", "/movimientos/"), ("POST", "/movimientos/despacho"), ("PATCH", "/movimientos/{movimiento_id}")}
 
 RUTAS = {(metodo.upper(), ruta) for ruta, metodos in app.openapi()["paths"].items() for metodo in metodos}
 
@@ -35,9 +42,12 @@ def test_token_invalido(anonimo):
     assert anonimo.get("/productos/", headers={"Authorization": "Bearer inventado"}).status_code == 401
 
 
-def test_acciones_prohibidas_para_el_operador(operador):
+@pytest.mark.parametrize("rol, prohibidas", [
+    ("admin", set()), ("jefe", SOLO_ADMIN), ("operador", SOLO_ADMIN | SOLO_JEFATURA), ("consulta", SOLO_ADMIN | SOLO_JEFATURA | REGISTRAR),
+])
+def test_acciones_prohibidas_por_rol(request, rol, prohibidas):
     # /auth/logout cerraría la sesión con la que se está probando
-    assert rutas_con_estado(operador, 403, RUTAS - {("POST", "/auth/logout")}) == SOLO_ADMIN
+    assert rutas_con_estado(request.getfixturevalue(rol), 403, RUTAS - {("POST", "/auth/logout")}) == prohibidas
 
 
 def test_el_operador_registra_y_edita_pero_no_borra(datos, operador):
@@ -47,3 +57,32 @@ def test_el_operador_registra_y_edita_pero_no_borra(datos, operador):
     }).json()
     assert operador.patch(f"/movimientos/{mov['id']}", json={"cantidad": 6}).status_code == 200
     assert operador.delete(f"/movimientos/{mov['id']}").status_code == 403
+
+
+def test_el_operador_solo_corrige_lo_suyo_y_reciente(admin, jefe, operador, datos, base_vacia):
+    producto, periodo = datos.producto(), datos.periodo()
+    ajeno = datos.entrada(producto, periodo)["id"]
+    propio = operador.post("/movimientos/", json={"producto_id": producto, "periodo_id": periodo, "cantidad": 5, "tipo": "entrada"}).json()
+    editar = lambda quien, cual: quien.patch(f"/movimientos/{cual}", json={"cantidad": 6}).status_code
+    assert propio["registrado_en"].endswith("Z")
+    assert (editar(operador, propio["id"]), editar(operador, ajeno), editar(jefe, ajeno)) == (200, 403, 200)
+    # Cambiar la fecha del movimiento no alarga el plazo. Los registros antiguos no tienen hora
+    for registrado in (ahora_utc() - timedelta(hours=25), None):
+        with Session(base_vacia) as session:
+            session.exec(update(Movimiento).where(Movimiento.id == propio["id"]).values(registrado_en=registrado))
+            session.commit()
+        assert (editar(operador, propio["id"]), editar(jefe, propio["id"])) == (403, 200)
+
+
+def test_el_administrador_ve_lo_que_ajustan_y_eliminan_los_demas(admin, jefe, datos):
+    producto, periodo, ruta = datos.producto(), datos.periodo(), datos.ruta()
+    entrada = datos.entrada(producto, periodo, 10)["id"]
+    ajuste = {"producto_id": producto, "periodo_id": periodo, "contado": 8, "esperado": 10}
+    assert admin.get("/historial/resumen").json() == []
+    assert jefe.post("/movimientos/ajuste", json=ajuste).status_code == 200
+    assert jefe.delete(f"/movimientos/{entrada}").status_code == 200
+    assert jefe.put(f"/rutas/{ruta}", json={"nombre": "Ruta Sur"}).status_code == 200  # editar no cuenta
+    assert jefe.delete(f"/rutas/{ruta}").status_code == 200
+    # Lo que hace quien consulta no se le avisa a sí mismo
+    assert admin.post("/movimientos/ajuste", json={**ajuste, "contado": 3, "esperado": -2}).status_code == 200
+    assert admin.get("/historial/resumen").json() == [{"nombre": "Persona jefe", "ajustes": 1, "eliminaciones": 2}]

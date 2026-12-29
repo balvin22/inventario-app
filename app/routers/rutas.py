@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, select, update
-from app.core.auth import requiere_admin
+from app.core.auth import requiere_jefe
 from app.db.session import get_session
 from app.models.inventory import Movimiento, Ruta
 from app.schemas.inventory import RutaCreate, RutaRead
@@ -11,7 +11,7 @@ router = APIRouter(prefix="/rutas", tags=["Catálogo de Rutas"])
 def listar_rutas(session: Session = Depends(get_session)):
     return session.exec(select(Ruta).where(Ruta.activa == True).order_by(Ruta.nombre)).all()
 
-@router.post("/", response_model=RutaRead, dependencies=[Depends(requiere_admin)])
+@router.post("/", response_model=RutaRead, dependencies=[Depends(requiere_jefe)])
 def crear_ruta(ruta: RutaCreate, session: Session = Depends(get_session)):
     existente = session.exec(select(Ruta).where(Ruta.nombre == ruta.nombre)).first()
     if existente and existente.activa:
@@ -28,7 +28,7 @@ def crear_ruta(ruta: RutaCreate, session: Session = Depends(get_session)):
     session.refresh(db_ruta)
     return db_ruta
 
-@router.put("/{ruta_id}", response_model=RutaRead, dependencies=[Depends(requiere_admin)])
+@router.put("/{ruta_id}", response_model=RutaRead, dependencies=[Depends(requiere_jefe)])
 def actualizar_ruta(ruta_id: int, ruta_data: RutaCreate, session: Session = Depends(get_session)):
     db_ruta = session.get(Ruta, ruta_id)
     if not db_ruta:
@@ -51,7 +51,7 @@ def actualizar_ruta(ruta_id: int, ruta_data: RutaCreate, session: Session = Depe
     session.refresh(db_ruta)
     return db_ruta
 
-@router.delete("/{ruta_id}", dependencies=[Depends(requiere_admin)])
+@router.delete("/{ruta_id}", dependencies=[Depends(requiere_jefe)])
 def eliminar_ruta(ruta_id: int, session: Session = Depends(get_session)):
     db_ruta = session.get(Ruta, ruta_id)
     if not db_ruta:

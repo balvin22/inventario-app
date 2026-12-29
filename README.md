@@ -6,7 +6,7 @@ API REST para gestionar el inventario de una bodega que despacha productos por r
 
 ## ✨ Funcionalidades
 
-- **Inicio de sesión con dos roles** (administrador y operador) y registro de quién hizo cada movimiento.
+- **Inicio de sesión con cuatro roles** (administrador, jefe de bodega, operador y consulta) y registro de quién hizo cada movimiento.
 - **Productos** por categoría (grano, galería, aseo), con estadísticas y paginación.
 - **Movimientos** de entrada y salida; las salidas registran su destino (una ruta o un tercero). La API valida cantidades, periodos y semanas, y ofrece el stock por producto.
 - **Periodos y semanas** para organizar la operación mes a mes.
@@ -49,13 +49,15 @@ seed.py          # carga datos de prueba
 
 Salvo `/` y `/auth/login`, todas las rutas exigen la cabecera `Authorization: Bearer <token>`.
 
-| Acción | Administrador | Operador |
-|---|:---:|:---:|
-| Consultar inventario y descargar reportes | ✅ | ✅ |
-| Registrar y editar movimientos | ✅ | ✅ |
-| Borrar movimientos y ajustar existencias | ✅ | — |
-| Gestionar productos, periodos, semanas y rutas | ✅ | — |
-| Gestionar usuarios | ✅ | — |
+| Acción | Administrador | Jefe de bodega | Operador | Consulta |
+|---|:---:|:---:|:---:|:---:|
+| Consultar inventario y descargar reportes | ✅ | ✅ | ✅ | ✅ |
+| Registrar movimientos y despachos | ✅ | ✅ | ✅ | — |
+| Editar movimientos | ✅ | ✅ | Los suyos, 24 horas | — |
+| Borrar movimientos y ajustar existencias | ✅ | ✅ | — | — |
+| Gestionar productos, periodos, semanas y rutas | ✅ | ✅ | — | — |
+| Ver el historial | ✅ | ✅ | — | — |
+| Gestionar usuarios y ver el resumen de ajustes y eliminaciones | ✅ | — | — | — |
 
 El primer administrador se crea al arrancar, a partir de `ADMIN_USUARIO` y `ADMIN_PASSWORD`, **solo si todavía no hay usuarios**. Después, las contraseñas se cambian desde la aplicación.
 

@@ -54,7 +54,7 @@ app.include_router(auth.router)
 app.include_router(usuarios.router)
 app.include_router(historial.router)
 
-# Todo lo demás exige sesión; las acciones de administrador se marcan en cada router
+# Todo lo demás exige sesión; las acciones que dependen del rol se marcan en cada router
 con_sesion = [Depends(get_usuario_actual)]
 app.include_router(periodos.router, dependencies=con_sesion)
 app.include_router(productos.router, dependencies=con_sesion)

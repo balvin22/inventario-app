@@ -1,13 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import joinedload
 from sqlmodel import Session, desc, select, func
-from app.core.auth import get_usuario_actual, requiere_admin
+from app.core.auth import ahora_utc, get_usuario_actual, requiere_jefe, requiere_registro
 from app.db.session import esperar_turno, get_session
 from app.core.pagination import paginate, Page, PaginationParams
 from app.routers.productos import calcular_stock
-from app.models.inventory import Movimiento, Periodo, Producto, Semana, CategoriaProducto, TipoMovimiento, TipoDestino, Usuario
+from app.models.inventory import Movimiento, Periodo, Producto, Rol, Semana, CategoriaProducto, TipoMovimiento, TipoDestino, Usuario
 from app.schemas.inventory import AjusteCreate, DespachoCreate, MovimientoCreate, MovimientoRead, MovimientoUpdate, MovimientoPaginated
 from typing import Optional
+from datetime import timedelta
 import math
 
 router = APIRouter(prefix="/movimientos", tags=["Movimientos"])
@@ -40,6 +41,11 @@ def validar_empaques(cantidad: float, empaques: Optional[list]) -> None:
     if en_empaques > cantidad + 0.0001:
         raise HTTPException(status_code=400, detail="La cantidad no coincide con los empaques indicados.")
 
+def puede_corregir(usuario: Usuario, movimiento: Movimiento) -> bool:
+    """El operador corrige lo suyo mientras es reciente. Lo anterior a esta regla no tiene hora de registro."""
+    registrado = movimiento.registrado_en
+    return movimiento.usuario_id == usuario.id and registrado is not None and ahora_utc() - registrado < timedelta(hours=24)
+
 CAMPOS_ENVIO = ("fecha", "producto_id", "cantidad", "tipo", "periodo_id", "semana_id", "destino_tipo", "ruta_nombre", "nota_terceros")
 
 def buscar_envio(session: Session, nuevos: list[Movimiento], campos: tuple = CAMPOS_ENVIO) -> list[Movimiento]:
@@ -57,7 +63,7 @@ def buscar_envio(session: Session, nuevos: list[Movimiento], campos: tuple = CAM
         )
     return guardados
 
-@router.post("/despacho")
+@router.post("/despacho", dependencies=[Depends(requiere_registro)])
 def registrar_despacho(
     despacho: DespachoCreate,
     session: Session = Depends(get_session),
@@ -93,7 +99,7 @@ def registrar_despacho(
         session.commit()
     return {"registrados": len(ids)}
 
-@router.post("/", response_model=MovimientoRead)
+@router.post("/", response_model=MovimientoRead, dependencies=[Depends(requiere_registro)])
 def registrar_movimiento(
     movimiento: MovimientoCreate,
     session: Session = Depends(get_session),
@@ -128,7 +134,7 @@ def registrar_movimiento(
     session.refresh(db_movimiento)
     return db_movimiento
 
-@router.post("/ajuste", response_model=MovimientoRead, dependencies=[Depends(requiere_admin)])
+@router.post("/ajuste", response_model=MovimientoRead, dependencies=[Depends(requiere_jefe)])
 def registrar_ajuste(
     ajuste: AjusteCreate,
     session: Session = Depends(get_session),
@@ -205,15 +211,18 @@ def listar_movimientos(
     # D. ¡MAGIA! Paginar y retornar
     return paginate(session, query, pagination)
 
-@router.patch("/{movimiento_id}", response_model=MovimientoRead)
+@router.patch("/{movimiento_id}", response_model=MovimientoRead, dependencies=[Depends(requiere_registro)])
 def actualizar_movimiento(
     movimiento_id: int, 
     movimiento_data: MovimientoUpdate, 
-    session: Session = Depends(get_session)
+    session: Session = Depends(get_session),
+    usuario: Usuario = Depends(get_usuario_actual)
 ):
     db_movimiento = session.get(Movimiento, movimiento_id)
     if not db_movimiento:
         raise HTTPException(status_code=404, detail="Movimiento no encontrado")
+    if usuario.rol == Rol.OPERADOR and not puede_corregir(usuario, db_movimiento):
+        raise HTTPException(status_code=403, detail="Solo puedes corregir lo que registraste tú en las últimas 24 horas. Pídeselo al jefe de bodega.")
     if db_movimiento.ajuste:
         raise HTTPException(status_code=400, detail="Un ajuste no se edita: elimínalo y registra otro.")
 
@@ -262,7 +271,7 @@ def actualizar_movimiento(
     session.refresh(db_movimiento)
     return db_movimiento
 
-@router.delete("/{movimiento_id}", dependencies=[Depends(requiere_admin)])
+@router.delete("/{movimiento_id}", dependencies=[Depends(requiere_jefe)])
 def eliminar_movimiento(movimiento_id: int, session: Session = Depends(get_session)):
     db_movimiento = session.get(Movimiento, movimiento_id)
     if not db_movimiento:
